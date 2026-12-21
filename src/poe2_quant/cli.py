@@ -5,7 +5,7 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import collector, server, storage
+from . import collector, server, static_export, storage
 from .backtest import run_walk_forward_backtest
 from .metadata import MetadataCatalog
 from .strategies import rank_spread_pathways, rank_triangular_pathways
@@ -146,6 +146,21 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_static(args: argparse.Namespace) -> int:
+    res = static_export.export_static_site(
+        out_dir=args.out,
+        db_path=args.db,
+        sync_hours_count=args.hours if args.sync else 0,
+        history_hours=args.history_hours,
+    )
+    print(
+        f"Exported static site -> {res['out_dir']} | league={res['league']} hours={res['hours_count']} "
+        f"bands={res['bands_count']} dips={res['dips_count']} items={res['items_count']} "
+        f"snapshot={res['snapshot_bytes']/1024:.1f}KB history={res['history_bytes']/1024:.1f}KB"
+    )
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="poe2-quant", description="PoE 2 Gold-to-Currency quantitative workbench")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -184,6 +199,14 @@ def main() -> int:
     p_serve.add_argument("--port", type=int, default=8765)
     p_serve.add_argument("--db", type=Path, default=storage.DEFAULT_DB_PATH)
     p_serve.set_defaults(func=cmd_serve)
+
+    p_exp = sub.add_parser("export-static", help="Export static GitHub Pages bundle with compact JSON data")
+    p_exp.add_argument("--out", type=Path, default=Path("site"))
+    p_exp.add_argument("--sync", action="store_true", help="Sync latest CDN hours before exporting")
+    p_exp.add_argument("--hours", type=int, default=72, help="Number of CDN hours to sync when --sync is set")
+    p_exp.add_argument("--history-hours", type=int, default=72)
+    p_exp.add_argument("--db", type=Path, default=storage.DEFAULT_DB_PATH)
+    p_exp.set_defaults(func=cmd_export_static)
 
     args = ap.parse_args()
     return int(args.func(args))

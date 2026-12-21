@@ -1,6 +1,7 @@
 """Incremental collector for GGG's public PoE 2 Currency Exchange CDN digests."""
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -102,3 +103,106 @@ def sync_hours(
         }
     finally:
         conn.close()
+
+
+class BackgroundSyncWorker:
+    """Daemon worker that keeps local SQLite snapshots up to date continuously."""
+
+    def __init__(
+        self,
+        db_path: Path | None = None,
+        initial_hours: int = 48,
+        poll_interval_seconds: int = 300,
+        on_synced=None,
+    ) -> None:
+        self.db_path = Path(db_path or storage.DEFAULT_DB_PATH)
+        self.initial_hours = max(1, int(initial_hours))
+        self.poll_interval_seconds = max(30, int(poll_interval_seconds))
+        self._on_synced = on_synced
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._running = False
+        self._is_syncing = False
+        self._last_sync_at: int | None = None
+        self._last_fetched_count = 0
+        self._last_error = ""
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop_event.clear()
+            self._running = True
+            self._thread = threading.Thread(
+                target=self._run_loop,
+                name="poe2-bg-sync",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop_event.set()
+        with self._lock:
+            self._running = False
+            t = self._thread
+        if t is not None and t.is_alive():
+            t.join(timeout=timeout)
+
+    def _run_once(self, hours: int) -> None:
+        with self._lock:
+            self._is_syncing = True
+        try:
+            res = sync_hours(hours=hours, db_path=self.db_path, max_workers=3)
+            with self._lock:
+                self._last_sync_at = int(time.time())
+                self._last_fetched_count = int(res.get("fetched") or 0)
+                errs = res.get("errors") or []
+                self._last_error = "; ".join(errs[:2]) if errs else ""
+            if self._on_synced is not None:
+                try:
+                    self._on_synced()
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                self._last_sync_at = int(time.time())
+                self._last_error = str(exc)
+        finally:
+            with self._lock:
+                self._is_syncing = False
+
+    def _run_loop(self) -> None:
+        self._run_once(hours=self.initial_hours)
+        while not self._stop_event.wait(self.poll_interval_seconds):
+            need_sync = False
+            try:
+                target_hr = latest_closed_hour()
+                conn = storage.connect(self.db_path)
+                try:
+                    synced = storage.get_synced_hours(conn)
+                finally:
+                    conn.close()
+                if target_hr not in synced:
+                    need_sync = True
+            except Exception as exc:  # noqa: BLE001
+                with self._lock:
+                    self._last_error = str(exc)
+                need_sync = True
+            if need_sync:
+                self._run_once(hours=6)
+
+    def trigger_now(self, hours: int = 24) -> None:
+        """Record a manual sync result timestamp without colliding with the loop."""
+        self._run_once(hours=hours)
+
+    def status_dict(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self._running,
+                "is_syncing": self._is_syncing,
+                "last_sync_at": self._last_sync_at,
+                "last_fetched_count": self._last_fetched_count,
+                "last_error": self._last_error,
+                "poll_interval_seconds": self.poll_interval_seconds,
+            }

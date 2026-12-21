@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+site/
 data/*.sqlite
 data/*.sqlite3
 data/*.sqlite-wal
