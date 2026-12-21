@@ -334,40 +334,161 @@
     return quote(label, `<span class="${pnlClass(lo, hi)}">${fmtRange(lo, hi, " E", true)}</span>`, `<small>${note}</small>`);
   }
 
+  const chosenMarkets = new Map();
+
+  function saleOptions(row, holding) {
+    const market = state.mode === "static" ? state.snapshot : state.data;
+    const item = holding ? row.pay_currency_id : row.item_id;
+    const qty = holding ? row.pay_qty : row.recv_qty_min;
+    const key = state.data.league + ":" + (holding ? "order:" + row.id : "idea:" + row.id);
+    const options = window.POE2Engine.sellQuotes(market, item, qty, row.entry_cost_e, holding ? null : row);
+    const viable = options.filter(q => q.valid && !q.thin && (holding || q.pnl >= 100));
+    const best = viable.sort((a,b) => b.pnl - a.pnl)[0];
+    const selected = options.find(q => q.valid && q.id === chosenMarkets.get(key)) ||
+      (holding && options.find(q => q.valid && q.id === row.target_sell_currency_id)) ||
+      best || options.find(q => q.valid);
+    return { options, selected, best, key, qty };
+  }
+
+  function marketTable(book) {
+    return `<div class="market-table">
+      <div class="market-line"><span>卖出</span><span>单价</span><span>整笔收回</span><span>净收益 E</span></div>
+      ${book.options.map(q => {
+        const active = q === book.selected;
+        const hint = !q.valid ? (q.total === 0 ? "不足 1" : "无报价") : q.thin ? "量低" : q === book.best ? "优选" : "";
+        return `<button type="button" class="market-line" data-market="${esc(q.id)}"
+          aria-pressed="${active}" ${q.valid ? "" : "disabled"}>
+          <span><b>${q.symbol}</b> ${hint}</span>
+          <span>${q.valid ? fmtNum(q.price, 5) : Number.isFinite(q.price) ? "折合 " + fmtNum(q.price, 5) : "—"}</span>
+          <span>${q.valid ? fmtInt(q.total) + " " + q.symbol : "—"}</span>
+          <span class="${q.valid ? pnlClass(q.pnl,q.pnl) : ""}">${q.valid ? fmtSigned(q.pnl, 1) : "—"}</span>
+        </button>`;
+      }).join("")}
+    </div>`;
+  }
+
+  function bindMarkets(host, rows, holding) {
+    host.querySelectorAll("[data-market]").forEach(btn => {
+      btn.onclick = () => {
+        const row = rows[Number(btn.closest("[data-row]").dataset.row)];
+        const book = saleOptions(row, holding);
+        chosenMarkets.set(book.key, btn.dataset.market);
+        const scroll = window.scrollY;
+        if (holding) renderOrders(rows);
+        else renderRecs(rows);
+        window.scrollTo(0, scroll);
+      };
+    });
+  }
+
+  function execution(btn, order, action) {
+    const buy = Number(order.leg) === 1;
+    const holding = order.status === "holding";
+    const placing = action === "place_sell";
+    const modal = $("execution"), paid = $("paid"), received = $("received"), choice = $("sell-choice");
+    const book = holding ? saleOptions(order, true) : null;
+    const name = currencyName(buy ? order.recv_currency_id : order.pay_currency_id);
+    $("execution-title").textContent = placing ? "登记卖单" : buy ? "登记买入成交" : "登记卖出成交";
+    $("execution-item").textContent = name;
+    $("sell-label").hidden = !holding;
+    if (holding) {
+      choice.replaceChildren(...book.options.map(q => new Option(q.symbol, q.id)));
+      choice.value = book.selected?.id || order.target_sell_currency_id || book.options[0].id;
+    }
+    paid.value = paid.max = order.pay_qty;
+    paid.readOnly = placing;
+    $("pay-label").textContent = buy ? "实际支付 " + order.pay_symbol : placing ? "挂卖数量" : "实际卖出数量";
+    function update() {
+      const left = order.pay_qty - paid.valueAsNumber;
+      const summary = $("execution-summary");
+      if (!paid.validity.valid || !received.validity.valid) {
+        summary.textContent = "请填写游戏内的正整数数量。";
+        return;
+      }
+      const price = buy ? paid.valueAsNumber / received.valueAsNumber : received.valueAsNumber / paid.valueAsNumber;
+      const symbol = buy ? order.pay_symbol : holding ? choice.selectedOptions[0].text : order.recv_symbol;
+      summary.textContent = "单价 ≈ " + fmtNum(price, 6) + " " + symbol + " / 个。" +
+        (!left ? "" : (buy ? " 退回 " + fmtInt(left) + " " + symbol : " 剩余 " + fmtInt(left) + " 个转回待售。") +
+          (holding ? "" : " 请确认剩余挂单已结束。"));
+    }
+    function suggest() {
+      const q = book?.options.find(x => x.id === choice.value);
+      $("receive-label").textContent = buy ? "实际买入数量" : (placing ? "挂单收取 " : "实际收到 ") + (q?.symbol || order.recv_symbol);
+      delete received.dataset.edited;
+      received.value = q ? (q.valid && !blocked(state.data) && paid.valueAsNumber === order.pay_qty ? q.total : "") : order.recv_qty_min;
+      update();
+    }
+    paid.oninput = () => {
+      if (!placing && !received.dataset.edited) received.value = "";
+      update();
+    };
+    choice.onchange = suggest;
+    received.oninput = () => { received.dataset.edited = "true"; update(); };
+    suggest();
+    $("dismiss-execution").onclick = () => modal.close();
+    $("execution-form").onsubmit = e => {
+      e.preventDefault();
+      modal.close();
+      handleOrderAction(btn, order.id, action, {
+        actual_pay: paid.valueAsNumber, actual_recv: received.valueAsNumber,
+        expected_qty: order.pay_qty, expected_status: order.status,
+        sell_currency_id: holding ? choice.value : order.recv_currency_id,
+      });
+    };
+    modal.showModal();
+  }
+
   function renderOrders(orders) {
     $("orders-panel").classList.toggle("hidden", !orders.length);
     $("orders-count").textContent = orders.length;
     const host = $("active-orders-list");
-    host.innerHTML = orders.map(o => {
+    host.innerHTML = orders.map((o, index) => {
       const alert = ["cancel_stale", "cancel_drifted"].includes(o.advice_code);
       const holding = o.status === "holding";
       const buy = Number(o.leg) === 1;
       const id = buy ? o.recv_currency_id : o.pay_currency_id;
-      const base = holding ? o.live_sell_currency_id || o.target_sell_currency_id : buy ? o.pay_currency_id : o.recv_currency_id;
-      const sym = holding ? o.live_sell_symbol || o.target_sell_symbol : buy ? o.pay_symbol : o.recv_symbol;
-      const min = holding ? o.live_sell_recv_min : o.recv_qty_min;
-      const max = holding ? o.live_sell_recv_max : o.recv_qty_max;
+      const base = buy ? o.pay_currency_id : o.recv_currency_id;
+      const sym = buy ? o.pay_symbol : o.recv_symbol;
+      const min = o.recv_qty_min;
+      const max = o.recv_qty_max;
       const status = holding ? "待挂卖单" : (buy ? "买单" : "卖单") + " · 已挂 " + fmtNum(o.age_minutes, 0) + " 分钟";
       const action = (act, text, style) => `<button class="btn btn-sm ${style}" type="button" data-act="${act}" data-oid="${o.id}">${text}</button>`;
-      return `<article class="deal ${alert ? "alert" : holding ? "holding" : ""}">
+      if (holding) {
+        const book = saleOptions(o, true);
+        const q = book.selected;
+        return `<article class="deal trading holding" data-row="${index}">
+          ${tradeName(id, o.pay_name_sc, q?.id || base, "待售 · " + fmtInt(o.pay_qty) + " 个")}
+          ${quote("持仓成本", fmtNum(o.entry_cost_e, 1) + " E", `<small>每个 ${fmtNum(o.entry_cost_e / o.pay_qty, 3)} E</small>`)}
+          ${blocked(state.data) ? '<div class="stale-note">行情过期，请按游戏实际数量登记。</div>' : marketTable(book)}
+          <div class="deal-actions">
+            <small>${q && !blocked(state.data) ? "左 " + fmtInt(q.total) + " " + q.symbol + " · 右 " + fmtInt(o.pay_qty) + " 个" : "手动核对卖价"}</small>
+            ${action("place_sell", "登记卖单", "btn-gold")}
+            ${action("fill", "已直接卖出", "btn-subtle")}
+            ${action("abandon", "自留，移出跟踪", "btn-ghost-plain")}
+          </div></article>`;
+      }
+      return `<article class="deal ${alert ? "alert" : ""}">
         ${tradeName(id, buy ? o.recv_name_sc : o.pay_name_sc, base, status)}
         <div class="pair">
           ${quote("左 · 我需要", fmtIntRange(min, max) + (buy ? " 个" : " " + esc(sym)), "")}
           ${quote("右 · 我拥有", fmtInt(o.pay_qty) + (buy ? " " + esc(sym) : " 个"), "")}
           ${unitPrice(o.pay_qty, min, max, sym, !buy)}
         </div>
-        ${holding ? profit(o.live_pnl_e_min, o.live_pnl_e_max, "卖出耗金 " + fmtGoldRange(o.live_gold_min, o.live_gold_max), "持仓预估盈亏") :
-          profit(o.est_profit_e_min, o.est_profit_e_max, "耗金 " + fmtGoldRange(o.gold_min, o.gold_max))}
-        <div class="deal-actions">${holding ?
-          action("place_sell", "已挂卖单", "btn-gold") + action("fill", "已直接卖出", "btn-subtle") + action("abandon", "自留，移出跟踪", "btn-ghost-plain") :
-          action("fill", buy ? "买单已成交" : "卖单已成交", "btn-teal") + action("cancel", buy ? "已撤单，退回本金" : "已撤单，保留持仓", alert ? "btn-danger" : "btn-subtle")}
+        ${profit(o.est_profit_e_min, o.est_profit_e_max, "耗金 " + fmtGoldRange(o.gold_min, o.gold_max))}
+        <div class="deal-actions">${action("fill", buy ? "买单已成交" : "卖单已成交", "btn-teal") + action("cancel", buy ? "已撤单，退回本金" : "已撤单，保留持仓", alert ? "btn-danger" : "btn-subtle")}
         </div>
         ${alert ? `<div class="warning">${esc(o.advice_label)} · ${esc(o.advice_reason)}</div>` : ""}
       </article>`;
     }).join("");
 
+    bindMarkets(host, orders, true);
     host.querySelectorAll("button[data-act]").forEach((btn) => {
-      btn.addEventListener("click", () => handleOrderAction(btn, Number(btn.dataset.oid), btn.dataset.act));
+      btn.addEventListener("click", () => {
+        const order = orders.find(o => o.id === Number(btn.dataset.oid));
+        const act = btn.dataset.act;
+        if (act === "fill" || act === "place_sell") execution(btn, order, act);
+        else if (act !== "abandon" || confirm("移出后将不再计入持仓，确认自留？")) handleOrderAction(btn, order.id, act);
+      });
     });
     host.querySelectorAll("button[data-open-item]").forEach((btn) => {
       btn.addEventListener("click", () => openPairDrawer(btn.dataset.openItem, btn.dataset.openBase));
@@ -381,6 +502,8 @@
       recs = [];
       emptyReason = "stale";
     }
+    recs = recs.map(r => [r, saleOptions(r, false).best?.pnl ?? -Infinity])
+      .filter(([, pnl]) => pnl >= 100).sort((a,b) => b[1] - a[1]).map(([r]) => r);
     if (!recs.length) {
       countEl.classList.add("hidden");
       let msg = "暂无符合收益门槛的交易，行情更新后自动重算。";
@@ -400,24 +523,34 @@
 
     host.innerHTML = recs.map((r, idx) => {
       const qty = r.recv_qty_min;
-      const price = (total, sym) => `<small>单价 ≈ ${fmtNum(total / qty, 6)} ${esc(sym)}</small>`;
-      return `<article class="deal">
-        ${tradeName(r.item_id, r.item_name_sc, r.pay_currency_id, r.strategy_label)}
-        <div class="pair">
-          ${quote("买入 · 支付", fmtInt(r.pay_qty) + " " + esc(r.pay_symbol), price(r.pay_qty, r.pay_symbol))}
-          ${quote("卖出 · 收回", fmtInt(r.sell_recv_min) + " " + esc(r.target_sell_symbol), price(r.sell_recv_min, r.target_sell_symbol))}
-          <div class="quantity">建议买卖 ${fmtInt(qty)} 个 <span>· 约 ${fmtInt(r.est_wait_minutes)} 分钟</span></div>
+      const book = saleOptions(r, false);
+      const q = book.selected;
+      return `<article class="deal trading" data-row="${idx}">
+        ${tradeName(r.item_id, r.item_name_sc, r.pay_currency_id, r.strategy_label + " · " + fmtInt(r.est_wait_minutes) + " 分钟")}
+        <div class="buy-plan"><small>买入 ${fmtInt(qty)} 个</small>
+          <strong>${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</strong>
+          <small>单价 ${fmtNum(r.pay_qty / qty, 5)} ${esc(r.pay_symbol)}</small>
+          <small>${q ? "每个盈亏 " + fmtSigned(q.pnl / qty, 2) + " E" : ""}</small>
         </div>
-        ${profit(r.est_profit_e_min, r.est_profit_e_max, "耗金 " + fmtGoldRange(r.gold_min, r.gold_max) + " · 每个约 " + fmtNum(r.est_profit_e_min / qty, 2) + " E")}
+        ${marketTable(book)}
         <div class="deal-actions">
-          <button class="btn btn-gold btn-sm" type="button" data-place-idx="${idx}">已挂买单</button>
           <small>左 ${fmtInt(qty)} 个 · 右 ${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</small>
+          <button class="btn btn-gold btn-sm" type="button" data-place-idx="${idx}" ${!q || (q.pnl < 100) ? "disabled" : ""}>${q && q.pnl < 100 ? "低于 100 E" : "已挂买单"}</button>
+          <small>${q?.planned ? "耗金 " + fmtGoldRange(r.gold_min, r.gold_max) : "计划收回 " + (q?.symbol || "—")}</small>
         </div>
       </article>`;
     }).join("");
 
-    host.querySelectorAll("button[data-place-idx]").forEach((btn) => {
-      btn.addEventListener("click", () => handlePlace(btn, recs[Number(btn.dataset.placeIdx)]));
+    bindMarkets(host, recs, false);
+    host.querySelectorAll("button[data-place-idx]").forEach(btn => {
+      btn.onclick = () => {
+        const r = recs[Number(btn.dataset.placeIdx)];
+        const q = saleOptions(r, false).selected;
+        if (!q || q.pnl < 100) return;
+        handlePlace(btn, { ...r, recv_qty_max: r.recv_qty_min, target_sell_currency_id: q.id,
+          target_sell_price_lo: q.price, target_sell_price_hi: q.price,
+          est_profit_e_min: q.pnl, est_profit_e_max: q.pnl });
+      };
     });
     host.querySelectorAll("button[data-open-item]").forEach((btn) => {
       btn.addEventListener("click", () => openPairDrawer(btn.dataset.openItem, btn.dataset.openBase));
@@ -553,7 +686,7 @@
 
   async function handlePlace(btn, rec) {
     if (!rec || state.busy) return;
-    if (blocked(state.data)) return toast("行情已过期，请刷新行情");
+    if (blocked(state.data)) return toast("行情已过期，等待自动更新");
     state.busy = true;
     const orig = btn.textContent;
     btn.disabled = true;
@@ -588,14 +721,14 @@
     }
   }
 
-  async function handleOrderAction(btn, orderId, action) {
+  async function handleOrderAction(btn, orderId, action, fields = {}) {
     if (state.busy) return;
     state.busy = true;
     const orig = btn.textContent;
     btn.disabled = true;
     btn.textContent = "同步中…";
     try {
-      const data = await postJson("/api/round/order/act", { order_id: orderId, action });
+      const data = await postJson("/api/round/order/act", { order_id: orderId, action, ...fields });
       render(data);
       const msgs = {
         fill: "已同步成交状态",

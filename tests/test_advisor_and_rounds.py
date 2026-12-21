@@ -518,3 +518,38 @@ def test_cancel_cooldown_slots_full_and_clear_history(tmp_path: Path, monkeypatc
 
 
 
+
+
+def test_partial_buy_and_split_sale_across_currencies(tmp_path: Path):
+    db = tmp_path / "partial.sqlite3"
+    _seed_market(db)
+    cat = _make_catalog()
+    ids = BASE_CURRENCIES
+
+    def post(path, **fields):
+        code, result = dispatch_api("POST", "/api/round/" + path, {},
+                                    dict(league="TestLeague", **fields), db, cat, now_ts=1797800000)
+        assert code == 200, result
+        return result
+
+    def execute(state, action, paid, received, key):
+        o = state["active_orders"][0]
+        return post("order/act", action=action, order_id=o["id"], expected_qty=o["pay_qty"],
+                    expected_status=o["status"], actual_pay=paid, actual_recv=received,
+                    sell_currency_id=ids[key])
+
+    post("start", e=300)
+    state = post("order/place", pay_currency_id=ids["exalted"], pay_qty=200,
+                 recv_currency_id="good_core", recv_qty_min=10, recv_qty_max=10,
+                 target_sell_currency_id=ids["divine"])
+    state = execute(state, "fill", 80, 4, "exalted")
+    assert state["active_round"]["avail_e"] == 220
+    assert state["active_orders"][0]["pay_qty"] == 4
+    state = execute(state, "place_sell", 4, 12, "chaos")
+    assert state["active_orders"][0]["recv_currency_id"] == ids["chaos"]
+    state = execute(state, "fill", 1, 3, "chaos")
+    assert state["active_orders"][0]["pay_qty"] == 3
+    assert state["active_orders"][0]["entry_cost_e"] == 60
+    state = execute(state, "fill", 3, 99, "exalted")
+    assert not state["active_orders"]
+    assert state["summary"]["avail_wallet"] == {"d": 0, "c": 3, "e": 319}

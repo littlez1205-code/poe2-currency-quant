@@ -109,6 +109,25 @@
     return rateByKey(snap, baseKeyFor(snap, cid));
   }
 
+  // Compare whole-lot proceeds. A converted price is never an executable market.
+  function sellQuotes(snap, item, qty, cost, plan) {
+    const refE = plan ? plan.sell_recv_min * snap.rates_e[baseKeyFor(snap, plan.target_sell_currency_id)] / qty :
+      Number(snap.items?.[item]?.price_e || NaN);
+    return CORE_KEYS.map(key => {
+      const id = snap.core_ids[key], symbol = CORE_LABELS[key];
+      const band = findBand(snap, item, id);
+      const rate = Number(snap.rates_e[key]);
+      const planned = plan?.target_sell_currency_id === id;
+      const total = Math.floor(qty * band?.sell_lo);
+      const valid = rate > 0 && total >= 1 && Number.isSafeInteger(total) && !!band;
+      const thin = valid && (band.active_ratio < .65 || band.bid_support_ratio < .55 ||
+        band.trend_pct < -10 || qty > Math.max(1, band.hourly_rate_x * .12));
+      return { id, symbol, planned, valid, thin, total,
+        price: valid ? total / qty : refE / rate,
+        pnl: valid ? total * rate - cost : null };
+    });
+  }
+
   function parseBands(snap) {
     const out = [];
     const raw = snap.bands_12 || {};
@@ -287,7 +306,7 @@
           let buyLo = Math.min(inBand.p50, inBand.p_ref * 0.995);
           const buyHi = inBand.p_ref * 1.01;
           if (buyLo > buyHi) buyLo = buyHi * 0.98;
-          const sellLo = outBand.p_ref * 0.99;
+          const sellLo = outBand.sell_lo;
           let sellHi = Math.max(outBand.p50, outBand.p_ref * 1.015);
           if (sellHi < sellLo) sellHi = sellLo * 1.02;
 
@@ -380,8 +399,10 @@
 
       const buyLo = sig.p_now * 0.97;
       const buyHi = sig.p_now * 1.01;
-      const sellLo = sig.p_now + 0.55 * (sig.med_24 - sig.p_now);
-      const sellHi = sig.med_24 * 0.99;
+      const direct = findBand(snap, sig.item_id, baseId);
+      if (!direct || direct.active_ratio < .65 || direct.bid_support_ratio < .55 || direct.trend_pct < -10) continue;
+      const sellLo = direct.sell_lo;
+      const sellHi = Math.max(sellLo, sig.med_24 * 0.99);
 
       let payQty = choosePayQty(avail, buyHi, sig.hourly_rate_x, baseE);
       if (payQty < 1) continue;
@@ -494,7 +515,7 @@
         const band = findBand(snap, d.pay_currency_id, targetQ);
         let sellLo, sellHi;
         if (band) {
-          sellLo = Math.max(band.p_ref * 0.99, band.sell_lo);
+          sellLo = band.sell_lo;
           sellHi = Math.max(sellLo * 1.02, band.sell_hi);
         } else {
           const fbE = Number(itemMeta(snap, d.pay_currency_id).price_e || 0);
@@ -810,20 +831,57 @@
         const tsNow = nowSec(tsOverride);
         const cids = snap.core_ids || {};
 
+        const manual = body.actual_pay !== undefined || body.actual_recv !== undefined;
+        const buy = Number(order.leg) === 1;
+        const pay = body.actual_pay, recv = body.actual_recv;
+        const currency = body.sell_currency_id || order.recv_currency_id;
+        if (manual) {
+          if (![pay, recv].every(n => Number.isSafeInteger(n) && n > 0) || pay > order.pay_qty)
+            throw new Error("请输入有效的实际支付和收到数量");
+          if (!buy && (!Object.values(cids).includes(currency) ||
+              (order.status === "placed" && order.recv_currency_id !== currency)))
+            throw new Error("卖出币种与订单不符");
+          if (body.expected_qty !== order.pay_qty || body.expected_status !== order.status)
+            throw new Error("订单已变化，请重新确认");
+        }
+        if (action === "fill" && manual) {
+          const remaining = order.pay_qty - pay;
+          const cost = order.entry_cost_e * pay / order.pay_qty;
+          if (buy) {
+            const [col] = walletCols(snap, order.pay_currency_id);
+            active[col] += remaining;
+          } else {
+            if (remaining) lg.orders.push({ ...order, id: db.nextOrderId++, status: "holding",
+              pay_qty: remaining, bonus_pay_qty: 0, entry_cost_e: order.entry_cost_e - cost,
+              recv_qty_min: 0, recv_qty_max: 0, gold_min: 0, gold_max: 0,
+              closed_at: null, created_at: tsNow, updated_at: tsNow });
+            order.recv_currency_id = currency;
+            order.target_sell_currency_id = currency;
+            order.est_profit_e_min = order.est_profit_e_max = recv * rateById(snap, currency) - cost;
+          }
+          Object.assign(order, { pay_qty: pay, bonus_pay_qty: 0, recv_qty_min: recv, recv_qty_max: recv, entry_cost_e: cost });
+        }
+
         if (action === "place_sell") {
           if (order.status !== "holding") throw new Error("只有待售持仓可以标记为已挂卖单。");
           const diag = diagnoseOrders(snap, [order], tsNow)[0];
-          const sellCid = diag.live_sell_currency_id || cids.exalted;
-          const rMin = Math.max(1, safeInt(diag.live_sell_recv_min, 1));
-          const rMax = Math.max(rMin, safeInt(diag.live_sell_recv_max, rMin));
+          if (manual && pay !== order.pay_qty) throw new Error("挂单数量与持仓不符");
+          const sellCid = manual ? currency : diag.live_sell_currency_id || cids.exalted;
+          const rMin = manual ? recv : Math.max(1, safeInt(diag.live_sell_recv_min, 1));
+          const rMax = manual ? recv : Math.max(rMin, safeInt(diag.live_sell_recv_max, rMin));
           const qE = rateById(snap, sellCid);
           const g2 = computeGoldMetrics(snap, sellCid, rMin, rMax, Math.max(1, rMax * qE), qE);
           order.status = "placed";
           order.recv_currency_id = sellCid;
           order.recv_qty_min = rMin;
           order.recv_qty_max = rMax;
-          order.ref_price_lo = diag.live_sell_price_lo;
-          order.ref_price_hi = diag.live_sell_price_hi;
+          order.target_sell_currency_id = sellCid;
+          if (manual) {
+            order.target_sell_price_lo = order.target_sell_price_hi = recv / pay;
+            order.est_profit_e_min = order.est_profit_e_max = recv * qE - order.entry_cost_e;
+          }
+          order.ref_price_lo = manual ? recv / pay : diag.live_sell_price_lo;
+          order.ref_price_hi = manual ? recv / pay : diag.live_sell_price_hi;
           order.gold_min = safeInt(order.gold_min) + g2.gold_min;
           order.gold_max = safeInt(order.gold_max) + g2.gold_max;
           order.gold_weight = g2.gold_weight;
@@ -895,7 +953,7 @@
             let recvCid = order.recv_currency_id;
             let rMin = safeInt(order.recv_qty_min);
             let rMax = safeInt(order.recv_qty_max);
-            if (order.status === "holding" || rMin <= 0) {
+            if (!manual && (order.status === "holding" || rMin <= 0)) {
               const diag = diagnoseOrders(snap, [order], tsNow)[0];
               recvCid = diag.live_sell_currency_id || recvCid;
               rMin = Math.max(0, safeInt(diag.live_sell_recv_min));
@@ -965,7 +1023,7 @@
     };
   }
 
-  const api = { createStore, evaluateRecommendations, diagnoseOrders, summarizeRound, computeGoldMetrics };
+  const api = { sellQuotes, createStore, evaluateRecommendations, diagnoseOrders, summarizeRound, computeGoldMetrics };
   root.POE2Engine = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -82,6 +82,28 @@ assert.strictEqual(st.past_rounds.length, 1);
 st = store.clearPastRounds(snap, t0 + 300);
 assert.strictEqual(st.cleared_rounds, 1);
 assert.strictEqual(st.past_rounds.length, 0);
+const ids = snap.core_ids;
+st = store.startRound(snap, {{ e: 300 }}, t0 + 400);
+st = store.placeOrder(snap, {{pay_currency_id:ids.exalted, pay_qty:200,
+  recv_currency_id:"good_core", recv_qty_min:10, recv_qty_max:10,
+  target_sell_currency_id:ids.divine}}, t0 + 410);
+function execute(action, paid, recv, currency) {{
+  const o = st.active_orders[0];
+  st = store.actOrder(snap, {{order_id:o.id, action, actual_pay:paid, actual_recv:recv,
+    expected_qty:o.pay_qty, expected_status:o.status, sell_currency_id:currency}}, t0 + 500);
+}}
+assert.throws(() => execute("fill", 201, 5, ids.exalted));
+execute("fill", 80, 4, ids.exalted);
+assert.equal(st.active_round.avail_e, 220);
+assert.equal(st.active_orders[0].pay_qty, 4);
+execute("place_sell", 4, 12, ids.chaos);
+assert.throws(() => execute("fill", 1, 3, ids.divine));
+execute("fill", 1, 3, ids.chaos);
+assert.equal(st.active_orders[0].entry_cost_e, 60);
+assert.equal(st.active_orders[0].pay_qty, 3);
+execute("fill", 3, 99, ids.exalted);
+assert.deepStrictEqual(st.summary.avail_wallet, {{d:0, c:3, e:319}});
+assert.equal(st.active_orders.length, 0);
 console.log('ENGINE_LIFECYCLE_OK');
 """
     proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True)

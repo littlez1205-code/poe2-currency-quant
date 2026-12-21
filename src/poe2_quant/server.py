@@ -219,6 +219,13 @@ def _build_round_current_payload(
         "league": resolved_league,
         "range": rng,
         "rates_e": rates_info["by_key"],
+        "core_ids": rates_info["ids"],
+        "bands_12": {
+            f"{item}|{key}": {k: band[k] for k in ("sell_lo", "active_ratio", "bid_support_ratio", "trend_pct", "hourly_rate_x")}
+            for item in ({r["item_id"] for r in recs} | {o["pay_currency_id"] for o in active_orders if o["status"] == "holding"})
+            for key, cid in rates_info["ids"].items()
+            if (band := snap["bands_12"].get((item, cid)))
+        },
         "latest_hour_ts": rates_info["latest_hour_ts"],
         "background_sync": bg,
         "active_round": active_round,
@@ -396,6 +403,22 @@ def dispatch_api(
             all_hours = snap["all_hours"]
             rates_info = snap["rates_info"]
 
+            manual = "actual_pay" in payload_body or "actual_recv" in payload_body
+            if manual:
+                pay, recv = payload_body.get("actual_pay"), payload_body.get("actual_recv")
+                currency = payload_body.get("sell_currency_id") or order["recv_currency_id"]
+                if not all(type(v) is int and 0 < v < 2**53 for v in (pay, recv)) or pay > order["pay_qty"]:
+                    return 400, {"error": "请输入有效的实际支付和收到数量"}
+                if payload_body.get("expected_qty") != order["pay_qty"] or payload_body.get("expected_status") != status:
+                    return 409, {"error": "订单已变化，请重新确认"}
+                if leg == 2 and (currency not in rates_info["ids"].values() or
+                                 (status == "placed" and currency != order["recv_currency_id"])):
+                    return 400, {"error": "卖出币种与订单不符"}
+                if action == "place_sell":
+                    if pay != order["pay_qty"]:
+                        return 400, {"error": "挂单数量与持仓不符"}
+                    payload_body.update(recv_qty_min=recv, recv_qty_max=recv, sell_price_lo=recv/pay, sell_price_hi=recv/pay)
+
             if action == "place_sell":
                 if status != "holding":
                     return 409, {"error": "只有待售持仓可以标记为已挂卖单。"}
@@ -418,6 +441,10 @@ def dispatch_api(
                     order_id,
                     {
                         "status": "placed",
+                        "target_sell_currency_id": sell_cid,
+                        "target_sell_price_lo": sell_lo, "target_sell_price_hi": sell_hi,
+                        "est_profit_e_min": recv_min * q_e - order["entry_cost_e"],
+                        "est_profit_e_max": recv_max * q_e - order["entry_cost_e"],
                         "recv_currency_id": sell_cid,
                         "recv_qty_min": max(1, recv_min),
                         "recv_qty_max": max(1, recv_max),
@@ -465,6 +492,25 @@ def dispatch_api(
             elif action == "fill":
                 if status not in ("placed", "holding"):
                     return 409, {"error": "该订单已关闭。"}
+                if manual:
+                    remaining = order["pay_qty"] - pay
+                    cost = order["entry_cost_e"] * pay / order["pay_qty"]
+                    if leg == 1 and remaining:
+                        col, _ = _wallet_col_for_id(catalog, order["pay_currency_id"])
+                        active[col] += remaining
+                        storage.update_round_wallet(conn, active["id"], **{col: active[col]})
+                    elif leg == 2 and remaining:
+                        storage.insert_order(conn, dict(order, status="holding", pay_qty=remaining,
+                            bonus_pay_qty=0, entry_cost_e=order["entry_cost_e"]-cost,
+                            recv_qty_min=0, recv_qty_max=0, gold_min=0, gold_max=0,
+                            closed_at=None, created_at=ts_now, updated_at=ts_now))
+                    changes = dict(pay_qty=pay, bonus_pay_qty=0, recv_qty_min=recv, recv_qty_max=recv, entry_cost_e=cost)
+                    if leg == 2:
+                        pnl = recv * rates_info["by_id"][currency] - cost
+                        changes.update(recv_currency_id=currency, target_sell_currency_id=currency,
+                                       est_profit_e_min=pnl, est_profit_e_max=pnl)
+                    storage.update_order(conn, order_id, changes)
+                    order.update(changes)
                 if leg == 1:
                     storage.update_order(
                         conn,
@@ -524,7 +570,7 @@ def dispatch_api(
                     recv_cid = order["recv_currency_id"]
                     r_min = int(order.get("recv_qty_min") or 0)
                     r_max = int(order.get("recv_qty_max") or 0)
-                    if status == "holding" or r_min <= 0:
+                    if not manual and (status == "holding" or r_min <= 0):
                         diag = diagnose_and_refresh_orders(
                             [order], [], all_hours, catalog, rates_info, now_ts=ts_now, bands_12=snap["bands_12"]
                         )[0]

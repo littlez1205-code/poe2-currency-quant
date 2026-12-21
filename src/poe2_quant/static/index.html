@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>POE2 被动交易助手</title>
-  <link rel="stylesheet" href="./styles.css?v=desk1" />
+  <link rel="stylesheet" href="./styles.css?v=desk2" />
 </head>
 <body>
   <header class="topbar">
@@ -17,7 +17,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>POE2 被动交易</h1>
+          <h1>POE2 通货交易</h1>
           <span id="league-name" class="league-pill">--</span>
         </div>
       </div>
@@ -124,7 +124,7 @@
           <h2>挂单与持仓</h2>
           <span id="orders-count" class="count-pill hidden">0</span>
         </div>
-        <p class="block-sub">在游戏完成操作后，登记对应状态。</p>
+        <p class="block-sub">先在游戏完成操作，再登记实际成交。</p>
       </div>
       <div id="active-orders-list" class="card-grid"></div>
     </section>
@@ -136,7 +136,7 @@
           <h2>交易推荐</h2>
           <span id="recs-count" class="count-pill hidden">0</span>
         </div>
-        <p class="block-sub">整笔预估净赚 ≥ 100 E，按收益下限排序。部分成交按实际数量核算。</p>
+        <p class="block-sub">按预估净收益排序 · 门槛 100 E · 点击报价选择卖出币种</p>
       </div>
       <div id="recs-list" class="card-grid"></div>
     </section>
@@ -232,9 +232,25 @@
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
 
+  <dialog id="execution" aria-labelledby="execution-title">
+    <form id="execution-form">
+      <h2 id="execution-title"></h2>
+      <p id="execution-item"></p>
+      <label id="sell-label">收款币种<select id="sell-choice"></select></label>
+      <div class="amounts">
+        <label><span id="pay-label"></span><input id="paid" type="number" required min="1" step="1"></label>
+        <label><span id="receive-label"></span><input id="received" type="number" required min="1" step="1"></label>
+      </div>
+      <p id="execution-summary" aria-live="polite"></p>
+      <div class="confirm-actions">
+        <button class="btn btn-subtle" type="button" id="dismiss-execution">返回</button>
+        <button class="btn btn-gold" id="save-execution" type="submit">确认登记</button>
+      </div>
+    </form>
+  </dialog>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="./engine.js?v=auto-unit-1"></script>
+  <script src="./engine.js?v=desk2"></script>
   <script src="./currencies.js"></script>
-  <script src="./app.js?v=desk1"></script>
+  <script src="./app.js?v=desk2"></script>
 </body>
 </html>

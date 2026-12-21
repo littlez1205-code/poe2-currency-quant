@@ -578,3 +578,51 @@ input[type="number"] {
 .deal-actions .btn-gold { color: var(--gold-bright); background: var(--gold-bg); border-color: var(--gold-border); }
 .deal-actions .btn-gold:hover:not(:disabled) { background: var(--gold); color: var(--inset); }
 .deal-actions .btn:focus-visible, .trend:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+/* Compare each settlement market against the same item quantity. */
+:root { --bg:#0d1016; --surface:#151a23; --border:#2a3240; --inset:#10141b; --teal:#66dbb0; --text-soft:#c5cfdd; --muted:#9fabbd; }
+.topbar { background:#10141bf5; }
+.cockpit { background:linear-gradient(115deg,#202938,#151a23 78%); }
+.trading { grid-template-columns: 1.2fr .78fr 2.5fr .9fr; gap:20px; }
+.trading .asset { align-items:center; }
+.trading .asset strong { font-size:17px; }
+.trading .asset small { margin:3px 0 8px; }
+.buy-plan strong { display:block; font-size:21px; margin:3px 0; }
+.buy-plan small:last-child { color:var(--text-soft); margin-top:5px; }
+.market-table { min-width:0; display:grid; gap:3px; }
+.market-line { display:grid; grid-template-columns:1fr 1.1fr 1.1fr 1fr; align-items:center; width:100%; font:inherit; font-size:13px; font-variant-numeric:tabular-nums; gap:5px; text-align:right; padding:6px 10px; border:1px solid transparent; border-radius:6px; background:var(--inset); color:var(--text-soft); }
+.market-line span { overflow-wrap:anywhere; }
+.market-line span:first-child { text-align:left; font-size:11px; }
+.market-line b { font: bold 14px var(--mono); margin-right:4px; }
+.market-line:first-child { background:none; font-size:12px; color:var(--muted); padding-block:0 3px; }
+button.market-line:disabled { color:var(--muted); background:none; }
+button.market-line:enabled { cursor:pointer; }
+button.market-line:enabled:hover { border-color:var(--text-soft); }
+.market-line[aria-pressed=true] { border-color:#5baf99; background:#19302e; color:#e7fff6; }
+.trading .deal-actions small { font-size:12px; }
+#execution { width:min(440px,94vw); color:var(--text); background:var(--surface); border:1px solid var(--border-strong); border-radius:16px; padding:24px; }
+#execution::backdrop { background:#07090dd9; }
+#execution h2 { margin:0; }
+#execution-item { color:var(--gold); }
+#execution label { color:var(--text-soft); font-size:13px; }
+#execution input, #execution select { display:block; width:100%; padding:12px; margin-top:6px; color:var(--text); background:var(--inset); border:1px solid var(--border-strong); border-radius:6px; font:600 17px var(--mono); }
+.amounts { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px; }
+.amounts label { min-width:0; }
+#execution-summary { color:var(--teal); min-height:42px; }
+.confirm-actions { display:flex; justify-content:flex-end; gap:10px; }
+@media(max-width:1060px) {
+  .trading { grid-template-columns:1fr 1.8fr; gap:14px; }
+  .trading .market-table { grid-column:2; grid-row:1 / 3; }
+  .trading .deal-actions { grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+  .trading .deal-actions .btn { flex:none; }
+}
+@media(max-width:680px) {
+  .trading { grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); padding:14px 10px; gap:12px 5px; }
+  .trading .market-table { grid-column:1/-1; grid-row:auto; }
+  .trading .deal-actions { justify-content:space-between; }
+  .trading .buy-plan { text-align:right; }
+  .market-line { padding:8px 4px; font-size:12px; }
+  .trading .asset { gap:5px; }
+  .trading .asset .currency-icon { width:26px; height:26px; }
+  .trading .asset strong { font-size:15px; }
+}

@@ -729,7 +729,7 @@ def recommend_for_round(
                 buy_hi = in_band["p_ref"] * 1.01
                 if buy_lo > buy_hi:
                     buy_lo = buy_hi * 0.98
-                sell_lo = out_band["p_ref"] * 0.99
+                sell_lo = out_band["sell_lo"]
                 sell_hi = max(out_band["p50"], out_band["p_ref"] * 1.015)
                 if sell_hi < sell_lo:
                     sell_hi = sell_lo * 1.02
@@ -851,8 +851,11 @@ def recommend_for_round(
 
         buy_lo = p_now * 0.97
         buy_hi = p_now * 1.01
-        sell_lo = p_now + 0.55 * (med_24 - p_now)
-        sell_hi = med_24 * 0.99
+        direct = bands_12.get((item_id, base_id))
+        if not direct or direct["active_ratio"] < .65 or direct["bid_support_ratio"] < .55 or direct["trend_pct"] < -10:
+            continue
+        sell_lo = direct["sell_lo"]
+        sell_hi = max(sell_lo, med_24 * 0.99)
 
         pay_qty = _choose_pay_qty(avail, buy_hi, hourly_rate_x, base_e=base_e)
         if pay_qty < 1:
@@ -1021,7 +1024,7 @@ def diagnose_and_refresh_orders(
             q_e = float(rates_by_id.get(target_q, 1.0))
             band = band_lookup.get((pay_id, target_q))
             if band:
-                sell_lo = max(band["p_ref"] * 0.99, band["sell_lo"])
+                sell_lo = band["sell_lo"]
                 sell_hi = max(sell_lo * 1.02, band["sell_hi"])
             else:
                 fb_e = float(rates_info["item_prices_e"].get(pay_id, 0.0))
