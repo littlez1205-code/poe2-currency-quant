@@ -370,6 +370,7 @@
   function bindMarkets(host, rows, holding) {
     host.querySelectorAll("[data-market]").forEach(btn => {
       btn.onclick = () => {
+        btn.closest(".idea")?.classList.remove("expanded");
         const row = rows[Number(btn.closest("[data-row]").dataset.row)];
         const book = saleOptions(row, holding);
         chosenMarkets.set(book.key, btn.dataset.market);
@@ -461,7 +462,7 @@
           ${quote("持仓成本", fmtNum(o.entry_cost_e, 1) + " E", `<small>每个 ${fmtNum(o.entry_cost_e / o.pay_qty, 3)} E</small>`)}
           ${blocked(state.data) ? '<div class="stale-note">行情过期，请按游戏实际数量登记。</div>' : marketTable(book)}
           <div class="deal-actions">
-            <small>${q && !blocked(state.data) ? "左 " + fmtInt(q.total) + " " + q.symbol + " · 右 " + fmtInt(o.pay_qty) + " 个" : "手动核对卖价"}</small>
+            <small>${q && !blocked(state.data) ? "预计收回 " + fmtInt(q.total) + " " + q.symbol : "手动核对卖价"}</small>
             ${action("place_sell", "登记卖单", "btn-gold")}
             ${action("fill", "已直接卖出", "btn-subtle")}
             ${action("abandon", "自留，移出跟踪", "btn-ghost-plain")}
@@ -470,8 +471,8 @@
       return `<article class="deal ${alert ? "alert" : ""}">
         ${tradeName(id, buy ? o.recv_name_sc : o.pay_name_sc, base, status)}
         <div class="pair">
-          ${quote("左 · 我需要", fmtIntRange(min, max) + (buy ? " 个" : " " + esc(sym)), "")}
-          ${quote("右 · 我拥有", fmtInt(o.pay_qty) + (buy ? " " + esc(sym) : " 个"), "")}
+          ${quote(buy ? "买入数量" : "预计收回", fmtIntRange(min, max) + (buy ? " 个" : " " + esc(sym)), "")}
+          ${quote(buy ? "支付总额" : "卖出数量", fmtInt(o.pay_qty) + (buy ? " " + esc(sym) : " 个"), "")}
           ${unitPrice(o.pay_qty, min, max, sym, !buy)}
         </div>
         ${profit(o.est_profit_e_min, o.est_profit_e_max, "耗金 " + fmtGoldRange(o.gold_min, o.gold_max))}
@@ -521,25 +522,37 @@
     countEl.textContent = recs.length;
     countEl.classList.remove("hidden");
 
-    host.innerHTML = recs.map((r, idx) => {
-      const qty = r.recv_qty_min;
-      const book = saleOptions(r, false);
-      const q = book.selected;
-      return `<article class="deal trading" data-row="${idx}">
-        ${tradeName(r.item_id, r.item_name_sc, r.pay_currency_id, r.strategy_label + " · " + fmtInt(r.est_wait_minutes) + " 分钟")}
-        <div class="buy-plan"><small>买入 ${fmtInt(qty)} 个</small>
-          <strong>${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</strong>
-          <small>单价 ${fmtNum(r.pay_qty / qty, 5)} ${esc(r.pay_symbol)}</small>
-          <small>${q ? "每个盈亏 " + fmtSigned(q.pnl / qty, 2) + " E" : ""}</small>
-        </div>
-        ${marketTable(book)}
-        <div class="deal-actions">
-          <small>左 ${fmtInt(qty)} 个 · 右 ${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</small>
-          <button class="btn btn-gold btn-sm" type="button" data-place-idx="${idx}" ${!q || (q.pnl < 100) ? "disabled" : ""}>${q && q.pnl < 100 ? "低于 100 E" : "已挂买单"}</button>
-          <small>${q?.planned ? "耗金 " + fmtGoldRange(r.gold_min, r.gold_max) : "计划收回 " + (q?.symbol || "—")}</small>
-        </div>
-      </article>`;
-    }).join("");
+    const labels = ["通货", "单个利润", "推荐数量", "买入单价", "卖出单价", "总利润", "操作"];
+    const cell = (i, value) => `<div class="metric"><small>${labels[i]}</small>${value}</div>`;
+    const opened = new Set([...host.querySelectorAll(".idea.expanded")].map(el => el.dataset.idea));
+    host.innerHTML = `<div class="idea heading">${labels.map(label => `<span>${label}</span>`).join("")}</div>` +
+      recs.map((r, idx) => {
+        const qty = r.recv_qty_min;
+        const book = saleOptions(r, false);
+        const q = book.selected;
+        const open = opened.has(String(r.id));
+        const price = (n, sym) => n.toLocaleString("zh-CN", {maximumSignificantDigits: 5}) + " " + esc(sym);
+        const gain = (n, digits) => `<span class="${pnlClass(n,n)}">${fmtSigned(n,digits)} E</span>`;
+        return `<article class="idea${open ? " expanded" : ""}" data-row="${idx}" data-idea="${esc(r.id)}">
+          ${tradeName(r.item_id, r.item_name_sc, r.pay_currency_id, "")}
+          ${cell(1, gain(q.pnl / qty, 2))}
+          ${cell(2, fmtInt(qty) + " 个")}
+          ${cell(3, price(r.pay_qty / qty, r.pay_symbol))}
+          ${cell(4, `<button type="button" class="compare" aria-expanded="${open}" aria-controls="prices-${idx}" title="比较 D / C / E 卖价">${price(q.price, q.symbol)} <span>⌄</span></button>`)}
+          ${cell(5, gain(q.pnl, 1))}
+          <button class="btn btn-gold btn-sm" type="button" data-place-idx="${idx}" ${q.pnl < 100 ? "disabled" : ""}>${q.pnl < 100 ? "低于 100 E" : "已挂买单"}</button>
+          <div class="breakdown" id="prices-${idx}">
+            <div><strong>买入 ${fmtInt(qty)} 个，共付 ${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</strong>
+              <p>卖出 ${fmtInt(qty)} 个，预计收回 ${fmtInt(q.total)} ${q.symbol}</p>
+              <small>预计等待 ${fmtInt(r.est_wait_minutes)} 分钟${q.planned ? " · 耗金 " + fmtGoldRange(r.gold_min,r.gold_max) : ""}</small>
+            </div>
+            ${marketTable(book)}
+          </div>
+        </article>`;
+      }).join("");
+    host.querySelectorAll(".compare").forEach(btn => {
+      btn.onclick = () => btn.setAttribute("aria-expanded", btn.closest(".idea").classList.toggle("expanded"));
+    });
 
     bindMarkets(host, recs, false);
     host.querySelectorAll("button[data-place-idx]").forEach(btn => {

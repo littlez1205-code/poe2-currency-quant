@@ -587,8 +587,6 @@ input[type="number"] {
 .trading .asset { align-items:center; }
 .trading .asset strong { font-size:17px; }
 .trading .asset small { margin:3px 0 8px; }
-.buy-plan strong { display:block; font-size:21px; margin:3px 0; }
-.buy-plan small:last-child { color:var(--text-soft); margin-top:5px; }
 .market-table { min-width:0; display:grid; gap:3px; }
 .market-line { display:grid; grid-template-columns:1fr 1.1fr 1.1fr 1fr; align-items:center; width:100%; font:inherit; font-size:13px; font-variant-numeric:tabular-nums; gap:5px; text-align:right; padding:6px 10px; border:1px solid transparent; border-radius:6px; background:var(--inset); color:var(--text-soft); }
 .market-line span { overflow-wrap:anywhere; }
@@ -620,9 +618,46 @@ button.market-line:enabled:hover { border-color:var(--text-soft); }
   .trading { grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); padding:14px 10px; gap:12px 5px; }
   .trading .market-table { grid-column:1/-1; grid-row:auto; }
   .trading .deal-actions { justify-content:space-between; }
-  .trading .buy-plan { text-align:right; }
   .market-line { padding:8px 4px; font-size:12px; }
   .trading .asset { gap:5px; }
   .trading .asset .currency-icon { width:26px; height:26px; }
   .trading .asset strong { font-size:15px; }
+}
+
+/* A single reading order for prices, quantities and estimated profits. */
+.idea {
+  display:grid; grid-template-columns:minmax(190px,2fr) 1.12fr .92fr 1fr 1.18fr 1.15fr 100px;
+  gap:14px; align-items:center; padding:18px 22px; font-variant-numeric:tabular-nums;
+  text-align:right; border-top:1px solid var(--border);
+}
+.idea.heading { padding-block:12px; color:var(--muted); font-size:13px; background:var(--inset); border:0; }
+.idea.heading span:first-child, .idea .asset { text-align:left; }
+.idea.heading span:last-child { text-align:center; }
+.idea .asset { align-items:center; }
+.idea .asset small,.breakdown small { color:var(--muted); font-size:12px; display:block; }
+.idea .trade-status { margin:3px 0 0; }
+.idea .trend { margin:0; padding:0; text-decoration:none; font-size:12px; color:var(--text-soft); }
+.idea .metric { font-size:15px; overflow-wrap:anywhere; }
+.idea .metric:nth-child(2), .idea .metric:nth-child(3) { font-size:18px; font-weight:650; }
+.metric small { display:none; }
+.compare { padding:4px 0; border:none; background:none; font:inherit; color:var(--gold-bright); cursor:pointer; }
+.compare span { display:inline-block; }
+.compare[aria-expanded=true] span { transform:rotate(180deg); }
+.idea .btn-gold { background:var(--gold-bg); color:var(--gold-bright); border:1px solid var(--gold-border); }
+.idea .btn-gold:hover:not(:disabled) { color:var(--inset); }
+.idea.expanded { background:#19212b; }
+.breakdown { display:none; text-align:left; grid-column:1/-1; border-top:1px solid var(--border); padding:16px 0 0; }
+.expanded .breakdown { display:grid; grid-template-columns:1fr 1.5fr; align-items:center; gap:18px; }
+.breakdown p { margin:6px 0; }
+@media(max-width:1000px) {
+  .idea.heading { display:none; }
+  .idea { grid-template-columns:repeat(3,minmax(0,1fr)); text-align:left; padding:16px; gap:14px; }
+  .idea .asset { grid-column:1/-1; }
+  .idea .metric small { display:block; font-weight:400; font-size:12px; color:var(--muted); margin-bottom:4px; }
+  .expanded .breakdown { grid-template-columns:1fr; }
+  .compare { padding:0; }
+}
+@media(max-width:560px) {
+  .idea { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .idea .btn { align-self:end; }
 }
