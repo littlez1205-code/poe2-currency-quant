@@ -2,7 +2,7 @@ name: Market update clock
 
 on:
   schedule:
-    - cron: "12,32,52 * * * *"
+    - cron: "9,29,49 * * * *"
   workflow_dispatch:
 
 permissions:

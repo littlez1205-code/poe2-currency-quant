@@ -3,7 +3,7 @@
 专为《流放之路 2》国际服最新挑战赛季**通货交易所（Currency Exchange）**打造的零服务器被动交易辅助工具。
 
 - **在线访问（GitHub Pages 免费托管）**：https://littlez1205-code.github.io/poe2-currency-quant/
-- **数据自动更新**：GitHub Actions 计划在每小时第 12、32、52 分钟检查已发布的行情，落后时从 GGG 官方 CDN 拉取快照并发布，无需自备服务器。
+- **数据自动更新**：GitHub Actions 计划在每小时第 9、29、49 分钟检查已发布的行情，落后时从 GGG 官方 CDN 拉取快照并发布，无需自备服务器。
 - **隐私与独立账本**：在线版将你的仓位、挂单与历史结算保存在当前浏览器的 `localStorage` 中，不同访客互不干扰，打开即用。
 
 ## 核心特点

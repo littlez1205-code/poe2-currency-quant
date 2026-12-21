@@ -1,0 +1,17 @@
+name: Schedule heartbeat
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  timestamp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record UTC time and trigger
+        run: |
+          echo "Trigger $GITHUB_EVENT_NAME"
+          date -u
