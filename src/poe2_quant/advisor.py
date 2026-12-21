@@ -395,6 +395,7 @@ def build_clean_pair_band(active: list[OrientedBar], window_len: int) -> dict[st
     trend_pct = (vwap_late - vwap_early) / vwap_early if vwap_early > 0 else 0.0
 
     return {
+        "last_trade_hour": traded[-1].hour_ts,
         "p_last": vwaps[-1],
         "p_ref": p_ref,
         "p20": p20,
@@ -1088,7 +1089,10 @@ def diagnose_and_refresh_orders(
                         drifted = True
                         drift_msg = f"市场均价（{_fmt_rate(band['p_last'])}）已低于卖出下沿（{_fmt_rate(float(ref_lo))}）。"
 
-            if drifted:
+            # An old pair can remain in a newly published snapshot without new trades.
+            placed_at = int(d.get("updated_at") or d.get("created_at") or ts_now)
+            last_hour = (band or {}).get("last_trade_hour")
+            if drifted and last_hour is not None and placed_at < last_hour + 3600 <= ts_now:
                 advice_code = "cancel_drifted"
                 advice_label = "建议撤单关闭"
                 advice_reason = drift_msg

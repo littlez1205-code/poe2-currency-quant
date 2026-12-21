@@ -548,8 +548,10 @@
         const staleLimit = Math.max(45, estWait * 1.8);
         let drifted = false;
         let driftMsg = "";
-        if (Number(d.leg) === 1) {
-          const band = findBand(snap, d.recv_currency_id, d.pay_currency_id);
+        const buy = Number(d.leg) === 1;
+        const band = buy ? findBand(snap, d.recv_currency_id, d.pay_currency_id)
+          : findBand(snap, d.pay_currency_id, d.recv_currency_id);
+        if (buy) {
           if (band && d.ref_price_hi > 0) {
             if (band.p_last > d.ref_price_hi * 1.12) {
               drifted = true;
@@ -560,13 +562,15 @@
             }
           }
         } else {
-          const band = findBand(snap, d.pay_currency_id, d.recv_currency_id);
           if (band && d.ref_price_lo > 0 && band.p_last < d.ref_price_lo * 0.88) {
             drifted = true;
             driftMsg = `市场均价（${fmtRate(band.p_last)}）已低于卖出下沿（${fmtRate(d.ref_price_lo)}）。`;
           }
         }
-        if (drifted) {
+        // Only a newly closed hour for this pair can invalidate the original quote.
+        const placedAt = Number(d.updated_at || d.created_at || tsNow);
+        const closedAt = Number(band?.last_trade_hour) + 3600;
+        if (drifted && placedAt < closedAt && closedAt <= tsNow) {
           d.advice_code = "cancel_drifted";
           d.advice_label = "建议撤单关闭";
           d.advice_reason = driftMsg;

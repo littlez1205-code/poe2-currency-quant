@@ -28,3 +28,21 @@ context.fetch = async () => ({ ok: true, json: async () => responses.shift() });
   assert.equal((await context.ensureStaticSnapshot(true)).generated_at, 2);
   assert.equal(responses.length, 0);
 })().catch(err => { console.error(err); process.exitCode = 1; });
+
+const { diagnoseOrders } = require("../src/poe2_quant/static/engine.js");
+const band = { p_last: 50, last_trade_hour: 3600 };
+const market = {core_ids:{exalted:"E"}, bands_12:{"item|exalted":band}};
+for (const leg of [1,2]) {
+  const order = {leg, status:"placed", updated_at:7300, est_wait_minutes:100,
+    pay_currency_id:leg === 1 ? "E":"item", recv_currency_id:leg === 1 ? "item":"E",
+    ref_price_hi:30, ref_price_lo:80};
+  const advice = time => diagnoseOrders(market,[order],time)[0].advice_code;
+  band.last_trade_hour = 3600;
+  assert.equal(advice(7300), "wait");
+  assert.equal(advice(10800), "wait");
+  band.last_trade_hour = 7200;
+  assert.equal(advice(10800), "cancel_drifted");
+  assert.equal(advice(20000), "cancel_drifted");
+  band.last_trade_hour = 3600;
+  assert.equal(advice(20000), "cancel_stale");
+}

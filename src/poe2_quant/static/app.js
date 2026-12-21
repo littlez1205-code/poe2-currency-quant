@@ -724,7 +724,8 @@
         buy_price_hi: rec.buy_price_hi,
       });
       render(data);
-      toast(`已记入跟进：${currencyName(rec.item_id, rec.item_name_sc)}`);
+      $("orders-panel").scrollIntoView({ block: "nearest" });
+      toast(`买单已登记，等待成交 · ${currencyName(rec.item_id, rec.item_name_sc)}`);
     } catch (err) {
       toast(err.message);
       btn.disabled = false;

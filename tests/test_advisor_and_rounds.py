@@ -310,7 +310,12 @@ def test_drifted_price_triggers_cancel_drifted_alert(tmp_path: Path):
         "updated_at": hours[-1],
     }
     diag = diagnose_and_refresh_orders([order], bars, hours, cat, rates_info, now_ts=hours[-1] + 600)[0]
+    assert diag["advice_code"] == "wait"
+    diag = diagnose_and_refresh_orders([order], bars, hours, cat, rates_info, now_ts=hours[-1] + 3600)[0]
     assert diag["advice_code"] == "cancel_drifted"
+    order["updated_at"] = hours[-1] + 3600
+    diag = diagnose_and_refresh_orders([order], bars, hours, cat, rates_info, now_ts=hours[-1] + 3700)[0]
+    assert diag["advice_code"] == "wait"
 
 
 def test_resolve_latest_league_skips_standard_hc_ea_and_private(tmp_path: Path):

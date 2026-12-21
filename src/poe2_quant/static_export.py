@@ -62,6 +62,7 @@ def export_static_site(
             active_items.add(item_id)
             active_pair_keys.add((item_id, quote_id))
             bands_json[f"{item_id}|{q_key}"] = {
+                "last_trade_hour": b["last_trade_hour"],
                 "p_last": _round_num(b["p_last"]),
                 "p_ref": _round_num(b["p_ref"]),
                 "p20": _round_num(b["p20"]),
