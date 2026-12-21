@@ -150,7 +150,7 @@
   function orbBadge(sym, small = false) {
     const k = sym === "D" ? "d" : sym === "C" ? "c" : sym === "E" ? "e" : "";
     if (!k) return "";
-    return `<span class="orb-badge orb-${k}${small ? " orb-sm" : ""}">${sym}</span>`;
+    return `${currencyIcon(catalog.core[sym])}<span title="${esc(currencyName(catalog.core[sym]))}" class="orb-badge orb-${k}${small ? " orb-sm" : ""}">${sym}</span>`;
   }
 
   function updateStartTotal() {
@@ -331,7 +331,7 @@
           return `<article class="trade-card is-holding">
             <div class="tc-head">
               <div class="tc-title-wrap">
-                <div class="tc-title">${esc(o.pay_name_sc)} × ${fmtInt(o.pay_qty)}</div>
+                <div class="tc-title">${currencyLabel(o.pay_currency_id, o.pay_name_sc)} × ${fmtInt(o.pay_qty)}</div>
                 <div class="tc-tags">
                   <span class="chip chip-gold">待去游戏挂卖单</span>
                   ${o.live_gold_level ? `<span class="chip ${goldChipClass(o.live_gold_level)}">${esc(o.live_gold_level)}</span>` : ""}
@@ -355,13 +355,13 @@
                 <div class="f-col">
                   <span class="f-col-lbl">左 · 我需要 (I Want)</span>
                   <span class="f-col-val">${fmtIntRange(o.live_sell_recv_min, o.live_sell_recv_max)}</span>
-                  <span class="f-col-name">${esc(sellSym)}</span>
+                  <span class="f-col-name">${currencyLabel(sellCid, sellSym)}</span>
                 </div>
                 <span class="f-arrow">⇄</span>
                 <div class="f-col">
                   <span class="f-col-lbl">右 · 我拥有 (I Have)</span>
                   <span class="f-col-val">${fmtInt(o.pay_qty)} 个</span>
-                  <span class="f-col-name">${esc(o.pay_name_sc)}</span>
+                  <span class="f-col-name">${currencyLabel(o.pay_currency_id, o.pay_name_sc)}</span>
                 </div>
               </div>
               <div class="faustus-ratio">建议比价区间：${shortRate(o.live_sell_price_lo, o.live_sell_price_hi, sellSym)} / 个</div>
@@ -400,7 +400,7 @@
         return `<article class="trade-card${isAlert ? " is-alert" : ""}">
           <div class="tc-head">
             <div class="tc-title-wrap">
-              <div class="tc-title">${esc(leg1 ? o.recv_name_sc : o.pay_name_sc)}</div>
+              <div class="tc-title">${currencyLabel(itemIdForChart, leg1 ? o.recv_name_sc : o.pay_name_sc)}</div>
               <div class="tc-tags">
                 <span class="chip ${isAlert ? "chip-warn" : "chip-gold"}">${leg1 ? "买单等待中" : "卖单等待中"}</span>
                 <span class="chip tabular">已挂 ${fmtNum(o.age_minutes, 0)} 分钟</span>
@@ -424,13 +424,13 @@
               <div class="f-col">
                 <span class="f-col-lbl">左 · 我需要 (I Want)</span>
                 <span class="f-col-val">${fmtIntRange(o.recv_qty_min, o.recv_qty_max)}</span>
-                <span class="f-col-name">${esc(o.recv_name_sc)}</span>
+                <span class="f-col-name">${currencyLabel(o.recv_currency_id, o.recv_name_sc)}</span>
               </div>
               <span class="f-arrow">⇄</span>
               <div class="f-col">
                 <span class="f-col-lbl">右 · 我拥有 (I Have)</span>
                 <span class="f-col-val">${fmtInt(o.pay_qty)}</span>
-                <span class="f-col-name">${esc(o.pay_name_sc)}</span>
+                <span class="f-col-name">${currencyLabel(o.pay_currency_id, o.pay_name_sc)}</span>
               </div>
             </div>
             ${o.ref_price_lo ? `<div class="faustus-ratio">挂单参考比价：${fmtNum(o.ref_price_lo, 3)} ~ ${fmtNum(o.ref_price_hi, 3)}</div>` : ""}
@@ -484,7 +484,7 @@
         (r, idx) => `<article class="trade-card">
           <div class="tc-head">
             <div class="tc-title-wrap">
-              <div class="tc-title">${esc(r.item_name_sc)}</div>
+              <div class="tc-title">${currencyLabel(r.item_id, r.item_name_sc)}</div>
               <div class="tc-tags">
                 <span class="chip">${esc(r.strategy_label)}</span>
                 <span class="chip ${goldChipClass(r.gold_level)}">${esc(r.gold_level)}</span>
@@ -503,13 +503,13 @@
               <div class="f-col">
                 <span class="f-col-lbl">左 · 我需要 (I Want)</span>
                 <span class="f-col-val">${fmtIntRange(r.recv_qty_min, r.recv_qty_max)} 个</span>
-                <span class="f-col-name">${esc(r.item_name_sc)}</span>
+                <span class="f-col-name">${currencyLabel(r.item_id, r.item_name_sc)}</span>
               </div>
               <span class="f-arrow">⇄</span>
               <div class="f-col">
                 <span class="f-col-lbl">右 · 我拥有 (I Have)</span>
                 <span class="f-col-val">${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</span>
-                <span class="f-col-name">付出本金</span>
+                <span class="f-col-name">${currencyLabel(r.pay_currency_id, r.pay_symbol)}</span>
               </div>
             </div>
             <div class="faustus-ratio">比价落在 ${shortRate(r.buy_price_lo, r.buy_price_hi, r.pay_symbol)} / 个 即可挂出</div>
@@ -517,7 +517,7 @@
 
           <div class="next-step-preview">
             <span class="ns-left"><span class="ns-title">第 2 步预告（买到后再卖）：</span>按 ${shortRate(r.target_sell_price_lo, r.target_sell_price_hi, r.target_sell_symbol)}</span>
-            <span class="ns-right">预计收回 <b>${fmtIntRange(r.sell_recv_min, r.sell_recv_max)} ${esc(r.target_sell_symbol)}</b></span>
+            <span class="ns-right">预计收回 <b>${fmtIntRange(r.sell_recv_min, r.sell_recv_max)} ${currencyLabel(r.target_sell_currency_id, r.target_sell_symbol)}</b></span>
           </div>
 
           <div class="tc-foot">
@@ -554,11 +554,11 @@
     $("tbody-closed").innerHTML = orders
       .map((o) => {
         const st = o.status === "filled" ? `<span class="chip chip-ok">已成交</span>` : `<span class="chip">已撤单</span>`;
-        const recv = o.recv_qty_min > 0 ? `${fmtIntRange(o.recv_qty_min, o.recv_qty_max)} ${esc(o.recv_symbol)}` : esc(o.recv_name_sc);
+        const recv = o.recv_qty_min > 0 ? `${fmtIntRange(o.recv_qty_min, o.recv_qty_max)} ${currencyLabel(o.recv_currency_id, o.recv_symbol)}` : currencyLabel(o.recv_currency_id, o.recv_name_sc);
         return `<tr>
           <td class="tabular">${fmtTime(o.closed_at || o.updated_at)}</td>
           <td>${Number(o.leg) === 1 ? "第 1 步买单" : "第 2 步卖单"}</td>
-          <td class="tabular">${fmtInt(o.pay_qty)} ${esc(o.pay_symbol)} → ${recv}</td>
+          <td class="tabular">${fmtInt(o.pay_qty)} ${currencyLabel(o.pay_currency_id, o.pay_symbol)} → ${recv}</td>
           <td>${st}</td>
           <td class="tabular">${fmtGoldRange(o.gold_min, o.gold_max)}</td>
         </tr>`;
@@ -684,7 +684,7 @@
         buy_price_hi: rec.buy_price_hi,
       });
       render(data);
-      toast(`已记入跟进：${rec.item_name_sc}`);
+      toast(`已记入跟进：${currencyName(rec.item_id, rec.item_name_sc)}`);
     } catch (err) {
       toast(err.message);
       btn.disabled = false;
@@ -815,6 +815,24 @@
     }
   }
 
+  const catalog = window.POE2Currencies || { items: {}, core: {} };
+
+  function currencyName(id, fallback) {
+    const m = catalog.items[id];
+    if (!m) return fallback || id || "";
+    return [...new Set([m.tc, m.en].filter(Boolean))].join(" · ");
+  }
+
+  function currencyIcon(id) {
+    const { icon, art } = catalog.items[id] || {};
+    const path = icon ? "https://web.poecdn.com" + icon : art ? "https://cdn.poe2db.tw/image/" + art : "";
+    return path ? `<img class="currency-icon" alt="" referrerpolicy="no-referrer" src="${esc(path)}">` : "";
+  }
+
+  function currencyLabel(id, fallback) {
+    return currencyIcon(id) + esc(currencyName(id, fallback));
+  }
+
   function renderPriceSvg(series) {
     const active = series.filter((s) => s.traded && s.p_vwap !== null);
     if (!active.length) return `<p class="subcopy">暂无成交历史。</p>`;
@@ -885,11 +903,11 @@
       series = data.series || [];
     }
 
-    $("drawer-title").textContent = item.name_sc || itemId;
-    $("drawer-subtitle").textContent = `计价币种：${base.name_sc || baseId} · 单件金税 ${item.gold_fee || "--"} 金`;
+    $("drawer-title").innerHTML = currencyLabel(itemId, item.name_sc);
+    $("drawer-subtitle").textContent = `计价币种：${currencyName(baseId, base.name_sc)} · 单件金税 ${item.gold_fee || "--"} 金`;
     $("drawer-body").innerHTML = `
       <div class="chart-card">
-        <div class="label-xs">72 小时成交均价（单位：${esc(base.name_sc || baseId)}）</div>
+        <div class="label-xs">72 小时成交均价（单位：${esc(currencyName(baseId, base.name_sc))}）</div>
         <div class="svg-wrap">${renderPriceSvg(series)}</div>
       </div>
       <div class="chart-card">
@@ -941,6 +959,14 @@
   }
 
   async function init() {
+    document.addEventListener("error", event => {
+      if (event.target.classList?.contains("currency-icon")) event.target.remove();
+    }, true);
+    document.querySelectorAll(".orb-badge").forEach(badge => {
+      const id = catalog.core[badge.textContent.trim()];
+      badge.title = currencyName(id);
+      badge.insertAdjacentHTML("beforebegin", currencyIcon(id));
+    });
     bindEvents();
     await loadCurrent(false);
     if (state.pollTimer) clearInterval(state.pollTimer);

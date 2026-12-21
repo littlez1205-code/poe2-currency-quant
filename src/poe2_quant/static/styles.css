@@ -733,3 +733,12 @@ input[type="number"] {
   .f-arrow { display: none; }
   .modal-grid { grid-template-columns: 1fr; }
 }
+
+.currency-icon {
+  width: 24px; height: 24px; object-fit: contain; flex: none;
+  vertical-align: middle; margin-right: 5px;
+}
+.tc-title .currency-icon, #drawer-title .currency-icon { width: 32px; height: 32px; }
+.wallet-pill .currency-icon, .inline-orb .currency-icon { width: 19px; height: 19px; margin: 0; }
+.f-col-name, .tc-title, #drawer-title { white-space: normal; overflow-wrap: anywhere; }
+.f-col-name { line-height: 1.5; }

@@ -78,3 +78,25 @@ console.log('ENGINE_LIFECYCLE_OK');
 """
     proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True)
     assert "ENGINE_LIFECYCLE_OK" in proc.stdout
+
+
+def test_currency_catalog_matches_game_names_and_core_icons(tmp_path: Path):
+    db_path = tmp_path / "catalog.sqlite3"
+    _seed_market(db_path, n_hours=14)
+    site = tmp_path / "site"
+    static_export.export_static_site(out_dir=site, db_path=db_path, sync_hours_count=0)
+    html = (site / "index.html").read_text(encoding="utf-8")
+    assert html.index("./currencies.js") < html.index("./app.js")
+    js = (site / "currencies.js").read_text(encoding="utf-8")
+    catalog = json.loads(js.split("window.POE2Currencies = ", 1)[1].strip().removesuffix(";"))
+    source = Path(__file__).resolve().parents[1] / "data/currency_metadata.json"
+    metadata = json.loads(source.read_text(encoding="utf-8"))
+    for key, item in metadata["items"].items():
+        entry = catalog["items"][key]
+        assert entry.get("icon", "").startswith("/gen/image/") or (
+            entry["art"].startswith("Art/2DItems/") and entry["art"].endswith(".webp")
+        )
+        assert (entry["tc"], entry["en"]) == (item["name_tc"], item["name_en"])
+    for name, key in metadata["base_currencies"].items():
+        assert catalog["core"][name[0].upper()] == key
+        assert catalog["items"][key]["icon"].startswith("/gen/image/")

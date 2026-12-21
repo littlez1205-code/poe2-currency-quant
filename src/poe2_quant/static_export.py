@@ -141,7 +141,7 @@ def export_static_site(
     data_dir.mkdir(parents=True, exist_ok=True)
 
     # Copy static web assets
-    for name in ("index.html", "styles.css", "engine.js", "app.js"):
+    for name in ("index.html", "styles.css", "engine.js", "currencies.js", "app.js"):
         src = STATIC_DIR / name
         if src.is_file():
             shutil.copy2(src, resolved_out / name)
