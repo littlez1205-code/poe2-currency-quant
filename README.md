@@ -3,7 +3,7 @@
 专为《流放之路 2》国际服最新挑战赛季**通货交易所（Currency Exchange）**打造的零服务器被动交易辅助工具。
 
 - **在线访问（GitHub Pages 免费托管）**：https://littlez1205-code.github.io/poe2-currency-quant/
-- **数据自动更新**：GitHub Actions 每小时自动从 GGG 官方公开 CDN 拉取最新封账快照并打包为静态 JSON 发布，无需自备服务器。
+- **数据自动更新**：GitHub Actions 计划在每小时第 12、32、52 分钟检查已发布的行情，落后时从 GGG 官方 CDN 拉取快照并发布，无需自备服务器。
 - **隐私与独立账本**：在线版将你的仓位、挂单与历史结算保存在当前浏览器的 `localStorage` 中，不同访客互不干扰，打开即用。
 
 ## 核心特点
@@ -55,3 +55,11 @@ git clone --depth 1 --branch kb-unpack https://github.com/littlez1205-code/poe2-
 python3 scripts/export_metadata.py /tmp/poe2-unpack --t2s ../poe2-ai-qa/public/js/t2s.js
 python3 scripts/export_currency_labels.py /tmp/poe2-trade-static.json /tmp/poe2-unpack
 ```
+
+
+## 更新验证
+
+- [定时检查记录](https://github.com/littlez1205-code/poe2-currency-quant/actions/workflows/market-clock.yml?query=event%3Aschedule) 只列出 GitHub 定时触发。状态已最新时跳过发布，检查仍会留有记录。
+- [最近发布信息](https://littlez1205-code.github.io/poe2-currency-quant/data/status.json) 的 trigger 记录最近一次生成行情的来源。schedule 表示定时任务，push 表示代码更新，workflow_dispatch 表示手动触发。页面右上角行情时间的悬停提示分开显示后台生成和浏览器检查时间。
+- 只有通过检查、测试和数据验证的版本才会部署。失败时保留现有站点。浏览器在前台每 30 秒检查版本，收到更新后重新计算，保留本地账本。
+- 在安装 Python 3.12、Chrome 和 Node 22 的环境中，先安装依赖 `pip install -e . pytest playwright`，然后依次运行 `python -m pytest -q`、`node tests/market_freshness.cjs`、`node --test tests/refresh.test.cjs` 和 `python -m tests.browser_refresh`。

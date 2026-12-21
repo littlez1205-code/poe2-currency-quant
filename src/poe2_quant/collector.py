@@ -33,7 +33,8 @@ def fetch_hour_digest(hour_ts: int, timeout: float = 20.0, max_retries: int = 3)
                 return {"next_change_id": int(hour_ts), "markets": []}
             if resp.status_code in (429, 500, 502, 503, 504):
                 last_exc = RuntimeError(f"HTTP {resp.status_code} for {url}")
-                time.sleep(1.5 * attempt)
+                if attempt < max_retries:
+                    time.sleep(1.5 * attempt)
                 continue
             raise RuntimeError(f"HTTP {resp.status_code} for {url}")
         except (requests.RequestException, ValueError) as exc:
