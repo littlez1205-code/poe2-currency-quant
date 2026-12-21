@@ -1,0 +1,27 @@
+name: Market update clock
+
+on:
+  schedule:
+    - cron: "12,32,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      due: ${{ steps.check.outputs.due }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        name: Compare published hour with last closed hour
+        run: python src/poe2_quant/publish.py --check
+  publish:
+    needs: check
+    if: needs.check.outputs.due == 'true'
+    uses: ./.github/workflows/deploy-pages.yml

@@ -24,9 +24,11 @@
       return state.snapshot;
     }
     const bucket = nowMs;
+    let expected;
     if (state.snapshot) {
       const version = await fetch(`./data/version.json?v=${bucket}`, { cache: "no-store", signal: AbortSignal.timeout(10000) });
-      if (version.ok && await version.json() === state.snapshot.generated_at) {
+      if (version.ok) expected = await version.json();
+      if (expected === state.snapshot.generated_at) {
         state.snapshotFetchedAt = nowMs;
         return state.snapshot;
       }
@@ -34,7 +36,10 @@
     const resp = await fetch(`./data/market_snapshot.json?v=${bucket}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
     if (!resp.ok) throw new Error(`静态行情快照加载失败 (${resp.status})`);
     const next = await resp.json();
-    if (!next.range?.max_hour_ts || next.generated_at < state.snapshot?.generated_at) {
+    const hour = next?.range?.max_hour_ts;
+    if (!Number.isSafeInteger(hour) || hour <= 0 || hour > nowMs / 1000 ||
+        !Number.isSafeInteger(next.generated_at) || next.generated_at < state.snapshot?.generated_at ||
+        hour < state.snapshot?.range?.max_hour_ts || next.generated_at < expected) {
       throw new Error("行情缺失或版本回退");
     }
     state.snapshot = next;
@@ -223,7 +228,11 @@
     $("sync-dot").className = "status-dot " + color;
     $("sync-text").textContent = checking ? "正在检查行情…" :
       (failed ? "刷新失败 · " : "") + (failed && level === "fresh" ? "上次行情" : label) + stamp;
-    $("sync-text").title = state.lastCheck ? "上次自动检查成功 " + state.lastCheck : "正在检查行情";
+    const published = state.snapshot?.publication;
+    const sources = {schedule: "定时更新", push: "代码发布", workflow_dispatch: "手动触发"};
+    const source = published ? "后台生成 " + fmtTime(published.generated_at) +
+      " · " + (sources[published.trigger] || "其他") + "\n" : "";
+    $("sync-text").title = source + (state.lastCheck ? "页面检查 " + state.lastCheck : "页面尚未检查成功");
   }
 
   function computeFingerprint(data) {

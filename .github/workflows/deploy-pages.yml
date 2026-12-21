@@ -3,9 +3,7 @@ name: Build & Deploy GitHub Pages
 on:
   push:
     branches: ["main"]
-  schedule:
-    # Run hourly shortly after GGG seals the previous hour's Currency Exchange digest.
-    - cron: "17,47 * * * *"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -20,6 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,21 +31,21 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
+          pip install -e . pytest playwright
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test before publishing
+        run: |
+          python -m pytest -q
+          node tests/market_freshness.cjs
+          node --test tests/refresh.test.cjs
+          python -m tests.browser_refresh
 
       - name: Sync GGG hourly snapshots & export static bundle
-        run: |
-          target=$(( ($(date +%s) / 3600 - 1) * 3600 ))
-          for attempt in 1 2 3; do
-            if poe2-quant export-static --sync --hours 72 --history-hours 72 --out site; then
-              latest=$(jq -er '.range.max_hour_ts' site/data/market_snapshot.json)
-              echo "Latest snapshot: $latest, expected at least $target"
-              if (( latest >= target )); then exit 0; fi
-            fi
-            if (( attempt < 3 )); then sleep 60; fi
-          done
-          echo "::error::Missing previous hour after three attempts. Keeping existing deployment."
-          exit 1
+        run: python -m poe2_quant.publish
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
