@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PoE 2 通货量化工作台 · 金币置换最优路径</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">Au</div>
+      <div>
+        <h1>PoE 2 通货量化工作台</h1>
+        <p class="subtitle">基于官方 CDN 小时级真实成交 + 客户端解包精确金币税 · 综合收益、耗时与风险的金币置换引擎</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="status-badge" class="badge">加载中…</span>
+      <button id="btn-sync" class="btn btn-gold">同步官方 CDN 最新数据</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="panel controls">
+      <div class="ctrl-grid">
+        <label>
+          <span>联盟 League</span>
+          <select id="ctrl-league"></select>
+        </label>
+        <label>
+          <span>结算本位通货</span>
+          <select id="ctrl-base"></select>
+        </label>
+        <label>
+          <span>单轮金币预算</span>
+          <input id="ctrl-gold" type="number" min="1000" max="10000000" step="5000" value="50000" />
+        </label>
+        <label>
+          <span>可用本金（本位币）</span>
+          <input id="ctrl-capital" type="number" min="1" max="1000000" step="10" value="100" />
+        </label>
+        <label>
+          <span>统计窗口</span>
+          <select id="ctrl-window">
+            <option value="6">最近 6 小时（灵敏）</option>
+            <option value="12" selected>最近 12 小时（推荐）</option>
+            <option value="24">最近 24 小时（稳健）</option>
+            <option value="48">最近 48 小时（长周期）</option>
+          </select>
+        </label>
+        <label>
+          <span>品类筛选</span>
+          <select id="ctrl-category">
+            <option value="">全部通货品类</option>
+          </select>
+        </label>
+        <label>
+          <span>策略偏好预设</span>
+          <select id="ctrl-profile">
+            <option value="balanced" selected>均衡推荐</option>
+            <option value="fast">快速周转</option>
+            <option value="gold_max">极致省金</option>
+            <option value="low_capital">小本金稳健</option>
+          </select>
+        </label>
+        <label>
+          <span>搜索通货名</span>
+          <input id="ctrl-search" type="search" placeholder="输入简中 / 英文名…" />
+        </label>
+      </div>
+
+      <div class="weights-row">
+        <div class="weight-item">
+          <span>金币效率权重 <b id="lbl-w-gold">35%</b></span>
+          <input id="w-gold" type="range" min="0" max="100" value="35" />
+        </div>
+        <div class="weight-item">
+          <span>周转速度权重 <b id="lbl-w-speed">25%</b></span>
+          <input id="w-speed" type="range" min="0" max="100" value="25" />
+        </div>
+        <div class="weight-item">
+          <span>安全稳健权重 <b id="lbl-w-safety">28%</b></span>
+          <input id="w-safety" type="range" min="0" max="100" value="28" />
+        </div>
+        <div class="weight-item">
+          <span>省心易挂权重 <b id="lbl-w-ease">12%</b></span>
+          <input id="w-ease" type="range" min="0" max="100" value="12" />
+        </div>
+        <div class="weight-item">
+          <span>价差挂单系数 <b id="lbl-spread">55%</b></span>
+          <input id="ctrl-spread" type="range" min="20" max="90" value="55" />
+        </div>
+        <button id="btn-refresh" class="btn btn-primary">重新计算</button>
+      </div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">数据覆盖跨度</div>
+        <div id="kpi-hours" class="kpi-value">--</div>
+        <div id="kpi-patch" class="kpi-sub">补丁 --</div>
+      </div>
+      <div class="kpi-card accent-gold">
+        <div class="kpi-label">最优均衡路径（风险调整）</div>
+        <div id="kpi-top-eff" class="kpi-value">--</div>
+        <div id="kpi-top-name" class="kpi-sub">--</div>
+      </div>
+      <div class="kpi-card accent-teal">
+        <div class="kpi-label">最优路径预计周转 / 时薪</div>
+        <div id="kpi-top-time" class="kpi-value">--</div>
+        <div id="kpi-top-slot" class="kpi-sub">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">双边深盘安全标的 / 帕累托最优</div>
+        <div id="kpi-counts" class="kpi-value">--</div>
+        <div id="kpi-extra-counts" class="kpi-sub">--</div>
+      </div>
+    </section>
+
+    <section class="panel chart-panel">
+      <div class="panel-head">
+        <div>
+          <h2>帕累托前沿：风险调整金币效率 vs 预计周转耗时</h2>
+          <p class="panel-sub">横轴为预计单轮耗时（分钟，对数轴，越靠左越快），纵轴为每万金币净收益（越靠上越省金），颜色代表安全评分，金色外圈为帕累托非支配最优解。点击气泡查看该通货 72h 盘口详情。</p>
+        </div>
+        <div class="legend">
+          <span><i class="dot dot-safe"></i>安全 ≥75</span>
+          <span><i class="dot dot-mid"></i>55–75</span>
+          <span><i class="dot dot-risk"></i>&lt;55</span>
+          <span><i class="dot dot-pareto"></i>帕累托前沿</span>
+        </div>
+      </div>
+      <div id="pareto-chart" class="svg-wrap"></div>
+    </section>
+
+    <section class="panel">
+      <div class="tabs">
+        <button class="tab active" data-tab="spread">双边挂单置换榜（主策略）</button>
+        <button class="tab" data-tab="triangular">三角闭环套利（3跳）</button>
+        <button class="tab" data-tab="dip">超跌均值回归（低吸）</button>
+        <button class="tab" data-tab="backtest">历史回测对比（防踩坑验证）</button>
+      </div>
+
+      <div id="tab-spread" class="tab-pane active">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>综合分 / 四维</th>
+                <th>通货（品类 · 单件金税）</th>
+                <th>实盘整数挂单方案</th>
+                <th>耗金 / 净赚</th>
+                <th>每万金收益（风调 / 原始）</th>
+                <th>预计耗时 / 时薪</th>
+                <th>连续率 / 买盘</th>
+                <th>风险与优势标签</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-spread"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="tab-triangular" class="tab-pane">
+        <p class="pane-note">已扣除三跳全部 <code>GoldPurchaseFee</code> 手续费并按瓶颈腿 10% 小时成交量约束整数规模。三跳跨腿延迟较高，需谨慎对待波动较大的高纸面收益组合。</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>综合分</th>
+                <th>闭环路径（B → X → Y → B）</th>
+                <th>实盘整数数量链</th>
+                <th>三腿总金税 / 净赚</th>
+                <th>每万金收益（风调 / 原始）</th>
+                <th>预计耗时</th>
+                <th>最小活跃率 / 标签</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-tri"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="tab-dip" class="tab-pane">
+        <p class="pane-note">筛选 24h 活跃率 ≥75%、买盘支撑 ≥60%，且当前成交均价相对 24h 均值出现显著统计偏离（Z ≤ -1.3，折价 ≥6%）的波段低吸机会。</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>综合分</th>
+                <th>通货</th>
+                <th>当前价 / 24h 中位</th>
+                <th>Z-Score / 折价</th>
+                <th>整数波段方案</th>
+                <th>回归每万金收益</th>
+                <th>耗时 / 标签</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-dip"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="tab-backtest" class="tab-pane">
+        <div class="bt-head">
+          <p class="pane-note">严格零前视滚动回测：每小时仅使用此前窗口数据决策 Top-K 挂单，模拟 PoE 2 <strong>撤单不退金币</strong>机制（未成交扣除第 1 腿挂单金税）。对比「当前多因子策略」与「盲目追最高纸面收益」的实际表现。</p>
+          <div class="bt-controls">
+            <label>每小时挂单数 Top-K
+              <select id="bt-topk">
+                <option value="2">2</option>
+                <option value="3" selected>3</option>
+                <option value="5">5</option>
+              </select>
+            </label>
+            <button id="btn-backtest" class="btn btn-primary">运行历史回测</button>
+          </div>
+        </div>
+        <div id="bt-summary" class="bt-grid"></div>
+        <div id="bt-chart" class="svg-wrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="detail-drawer" class="drawer hidden" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <h3 id="drawer-title">通货详情</h3>
+        <p id="drawer-subtitle" class="panel-sub"></p>
+      </div>
+      <button id="btn-close-drawer" class="btn-icon" title="关闭">×</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

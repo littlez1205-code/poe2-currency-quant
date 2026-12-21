@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "poe2-currency-quant"
+version = "0.1.0"
+description = "PoE 2 Currency Exchange quantitative workbench: risk- and time-adjusted Gold-to-Currency conversion engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy",
+  "requests",
+]
+
+[project.scripts]
+poe2-quant = "poe2_quant.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+poe2_quant = ["static/*"]
