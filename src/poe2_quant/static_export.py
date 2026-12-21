@@ -162,6 +162,7 @@ def export_static_site(
     }
 
     snap_path = data_dir / "market_snapshot.json"
+    (data_dir / "version.json").write_text(json.dumps(snapshot_payload["generated_at"]), encoding="utf-8")
     hist_path = data_dir / "pair_history.json"
     snap_path.write_text(json.dumps(snapshot_payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     hist_path.write_text(json.dumps(dict(history_json), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

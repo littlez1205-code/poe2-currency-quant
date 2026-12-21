@@ -129,7 +129,9 @@ def test_empty_recommendations_when_wallet_empty_or_no_qualified_items(tmp_path:
     assert recs_tiny == []
 
 
-def test_full_round_lifecycle_with_leg2_cancel_rollback_and_stale_alerts(tmp_path: Path):
+def test_full_round_lifecycle_with_leg2_cancel_rollback_and_stale_alerts(tmp_path: Path, monkeypatch):
+    # Exercise order mechanics with the small synthetic market.
+    monkeypatch.setattr("poe2_quant.advisor.MIN_PROFIT_E", 1)
     db_path = tmp_path / "round.sqlite3"
     _seed_market(db_path, n_hours=14)
     cat = _make_catalog()
@@ -342,7 +344,9 @@ def test_resolve_latest_league_skips_standard_hc_ea_and_private(tmp_path: Path):
     conn.close()
 
 
-def test_round_api_works_without_league_param_and_hits_cache(tmp_path: Path):
+def test_round_api_works_without_league_param_and_hits_cache(tmp_path: Path, monkeypatch):
+    # Exercise order mechanics with the small synthetic market.
+    monkeypatch.setattr("poe2_quant.advisor.MIN_PROFIT_E", 1)
     import time
 
     db_path = tmp_path / "cached.sqlite3"
@@ -392,7 +396,9 @@ def test_round_api_works_without_league_param_and_hits_cache(tmp_path: Path):
     assert t_place < 50.0, f"POST /api/round/order/place too slow: {t_place:.1f}ms"
 
 
-def test_large_wallet_caps_single_order_size_and_diversifies_currencies(tmp_path: Path):
+def test_large_wallet_caps_single_order_size_and_diversifies_currencies(tmp_path: Path, monkeypatch):
+    # Exercise order mechanics with the small synthetic market.
+    monkeypatch.setattr("poe2_quant.advisor.MIN_PROFIT_E", 1)
     db_path = tmp_path / "large.sqlite3"
     hours = _seed_market(db_path, n_hours=14)
     # Add a second oscillating item priced in Divine so D + E diversification is exercised.
@@ -425,7 +431,9 @@ def test_large_wallet_caps_single_order_size_and_diversifies_currencies(tmp_path
     assert {"divine", "exalted"}.issubset(used_keys)
 
 
-def test_cancel_cooldown_slots_full_and_clear_history(tmp_path: Path):
+def test_cancel_cooldown_slots_full_and_clear_history(tmp_path: Path, monkeypatch):
+    # Exercise order mechanics with the small synthetic market.
+    monkeypatch.setattr("poe2_quant.advisor.MIN_PROFIT_E", 1)
     db_path = tmp_path / "stateful.sqlite3"
     hours = _seed_market(db_path, n_hours=14)
     cat = _make_catalog()

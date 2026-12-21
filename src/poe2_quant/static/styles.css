@@ -743,7 +743,11 @@ input[type="number"] {
 .f-col-name, .tc-title, #drawer-title { white-space: normal; overflow-wrap: anywhere; }
 .f-col-name { line-height: 1.5; }
 
-#refresh-market { color: var(--teal); background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
-#refresh-market:disabled { opacity: .6; cursor: wait; }
 .status-dot.delayed { background: var(--gold); box-shadow: none; }
 .status-dot.syncing { background: #60a5fa; box-shadow: none; }
+.unit-price { margin-top: 8px; color: var(--teal); text-align: center; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.rate-chip { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.rate-chip input, .rate-chip select { background: var(--surface); color: var(--teal); border: 1px solid var(--border); padding: 4px; border-radius: 5px; font: inherit; }
+#rate-amount { width: 7em; }
+#rate-base { width: 4em; }

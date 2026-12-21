@@ -24,12 +24,13 @@
 
       <div class="topbar-right">
         <div class="rate-chip">
-          <span id="rates-text" class="tabular">1 D ≈ -- E · 1 C ≈ -- E</span>
+          <input id="rate-amount" aria-label="速查数量" type="number" min="0" step="any" value="1">
+          <select id="rate-base" aria-label="速查币种"><option>D</option><option>C</option><option>E</option></select>
+          <output id="rates-text" class="tabular">≈ -- C ≈ -- E</output>
         </div>
         <span class="sync-status" title="显示行情所属小时，非下载时间">
           <i id="sync-dot" class="status-dot"></i>
           <span id="sync-text">正在检查行情…</span></span>
-        <button id="refresh-market" type="button" title="重新读取已发布的行情">刷新行情</button>
       </div>
     </div>
   </header>
@@ -159,7 +160,7 @@
           <h2>推荐尝试的区间机会</h2>
           <span id="recs-count" class="count-pill hidden">0</span>
         </div>
-        <p class="block-sub">挑一条顺手的方案，先去游戏交易所挂好第 1 步买单，再点击卡片按钮登记到上方跟进（无合适机会时留空）。</p>
+        <p class="block-sub">只推荐整笔保守预估净赚 ≥ 100 E 的机会，按净收益下限排序。部分成交时，请按实际数量核算。</p>
       </div>
       <div id="recs-list" class="card-grid"></div>
     </section>
@@ -256,8 +257,8 @@
   </aside>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="./engine.js"></script>
+  <script src="./engine.js?v=auto-unit-1"></script>
   <script src="./currencies.js"></script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=auto-unit-1"></script>
 </body>
 </html>

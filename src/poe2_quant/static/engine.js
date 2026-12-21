@@ -1,6 +1,7 @@
 /* Browser-side passive round engine mirroring advisor.py & server.py for GitHub Pages. */
 (function (root) {
   const STORAGE_KEY = "poe2_passive_rounds_v1";
+  const MIN_PROFIT_E = 100;
   const CORE_KEYS = ["divine", "chaos", "exalted"];
   const CORE_LABELS = { divine: "D", chaos: "C", exalted: "E" };
 
@@ -200,7 +201,7 @@
         const profitMin = (sellRecvMin - payQty) * baseE;
         const profitMax = (sellRecvMax - payQty) * baseE;
         const midProfit = 0.5 * (profitMin + profitMax);
-        if (profitMin < 1.0 || midProfit < Math.max(3.0, costE * 0.035)) continue;
+        if (!(profitMin >= MIN_PROFIT_E)) continue;
 
         const g1 = computeGoldMetrics(snap, itemId, recvMin, recvMax, costE, itemPriceE);
         const g2 = computeGoldMetrics(snap, baseId, Math.max(1, sellRecvMin), Math.max(1, sellRecvMax), Math.max(1, sellRecvMax * baseE), baseE);
@@ -309,7 +310,7 @@
           const profitMin = sellRecvMin * outE - costE;
           const profitMax = sellRecvMax * outE - costE;
           const midProfit = 0.5 * (profitMin + profitMax);
-          if (profitMin < 1.0 || midProfit < Math.max(3.5, costE * 0.04)) continue;
+          if (!(profitMin >= MIN_PROFIT_E)) continue;
 
           const g1 = computeGoldMetrics(snap, itemId, recvMin, recvMax, costE, itemE);
           const g2 = computeGoldMetrics(snap, outId, sellRecvMin, sellRecvMax, sellRecvMax * outE, outE);
@@ -398,7 +399,7 @@
       const profitMin = (sellRecvMin - payQty) * baseE;
       const profitMax = (sellRecvMax - payQty) * baseE;
       const midProfit = 0.5 * (profitMin + profitMax);
-      if (profitMin < 0 || midProfit < Math.max(4.0, costE * 0.05)) continue;
+      if (!(profitMin >= MIN_PROFIT_E)) continue;
 
       const g1 = computeGoldMetrics(snap, sig.item_id, recvMin, recvMax, costE, sig.p_now * baseE);
       const g2 = computeGoldMetrics(snap, baseId, Math.max(1, sellRecvMin), Math.max(1, sellRecvMax), Math.max(1, sellRecvMax * baseE), baseE);
@@ -447,7 +448,7 @@
       });
     }
 
-    candidates.sort((a, b) => b.score - a.score || a.gold_weight - b.gold_weight || a.est_wait_minutes - b.est_wait_minutes);
+    candidates.sort((a, b) => b.est_profit_e_min - a.est_profit_e_min || b.score - a.score || a.gold_weight - b.gold_weight || a.est_wait_minutes - b.est_wait_minutes);
     const picked = [];
     const seen = new Set();
     const orderedKeys = [...CORE_KEYS].sort((a, b) => (activeByKey[a] - activeByKey[b]) || (CORE_KEYS.indexOf(a) - CORE_KEYS.indexOf(b)));
@@ -467,7 +468,7 @@
       seen.add(c.item_id);
       picked.push(c);
     }
-    picked.sort((a, b) => b.score - a.score || a.gold_weight - b.gold_weight || a.est_wait_minutes - b.est_wait_minutes);
+    picked.sort((a, b) => b.est_profit_e_min - a.est_profit_e_min || b.score - a.score || a.gold_weight - b.gold_weight || a.est_wait_minutes - b.est_wait_minutes);
     return [picked, picked.length ? "none" : "no_opportunity"];
   }
 

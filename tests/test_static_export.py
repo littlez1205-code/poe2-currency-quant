@@ -28,6 +28,7 @@ def test_export_static_site_and_browser_engine_lifecycle(tmp_path: Path):
 
     snap = json.loads(snap_path.read_text(encoding="utf-8"))
     hist = json.loads(hist_path.read_text(encoding="utf-8"))
+    assert json.loads((out_dir / "data/version.json").read_text()) == snap["generated_at"]
     assert snap["schema"] == 1
     assert snap["league"] == "TestLeague"
     assert len(hist) >= 1
@@ -49,9 +50,16 @@ const t0 = 1797800000;
 let st = store.startRound(snap, {{ d: 0, c: 0, e: 300 }}, t0);
 assert.strictEqual(st.active_round.avail_e, 300);
 assert.strictEqual(st.mode, 'static');
+assert.strictEqual(st.recommendations.length, 0, 'small gains must be excluded');
+for (const band of Object.values(snap.bands_12)) {{
+  band.sell_lo *= 3;
+  band.sell_hi *= 3;
+}}
+st = store.getCurrentPayload(snap, t0);
 const recs = st.recommendations;
 assert.ok(recs.length >= 1, 'expected at least 1 recommendation');
 const rec = recs[0];
+assert.ok(rec.est_profit_e_min >= 100);
 st = store.placeOrder(snap, rec, t0 + 10);
 assert.strictEqual(st.active_orders.length, 1);
 const l1 = st.active_orders[0];

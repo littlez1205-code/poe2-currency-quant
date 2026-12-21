@@ -430,6 +430,9 @@ MAX_PENDING_ACTIONS = 3
 ORDER_CANCEL_COOLDOWN_SECONDS = 2700  # 45 minutes
 
 
+MIN_PROFIT_E = 100
+
+
 def evaluate_round_recommendations(
     bars: list[RawBar],
     all_hours: list[int],
@@ -606,7 +609,7 @@ def recommend_for_round(
             profit_e_max = (sell_recv_max - pay_qty) * base_e
             mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
 
-            if profit_e_min < 1.0 or mid_profit_e < max(3.0, cost_e * 0.035):
+            if not profit_e_min >= MIN_PROFIT_E:
                 continue
 
             # Gold across both legs (leg 1 buy target item, leg 2 sell back to base currency).
@@ -754,7 +757,7 @@ def recommend_for_round(
                 profit_e_min = sell_recv_min * out_e - cost_e
                 profit_e_max = sell_recv_max * out_e - cost_e
                 mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
-                if profit_e_min < 1.0 or mid_profit_e < max(3.5, cost_e * 0.04):
+                if not profit_e_min >= MIN_PROFIT_E:
                     continue
 
                 g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, item_e)
@@ -869,7 +872,7 @@ def recommend_for_round(
         profit_e_min = (sell_recv_min - pay_qty) * base_e
         profit_e_max = (sell_recv_max - pay_qty) * base_e
         mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
-        if profit_e_min < 0.0 or mid_profit_e < max(4.0, cost_e * 0.05):
+        if not profit_e_min >= MIN_PROFIT_E:
             continue
 
         g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, p_now * base_e)
@@ -935,7 +938,7 @@ def recommend_for_round(
     # Sort all candidates, then reserve up to 1 best pick per available currency key
     # prioritizing currencies with fewer active leg-1 orders before filling remaining slots.
     limit = max(1, int(max_items))
-    candidates.sort(key=lambda x: (-x["score"], x["gold_weight"], x["est_wait_minutes"]))
+    candidates.sort(key=lambda x: (-x["est_profit_e_min"], -x["score"], x["gold_weight"], x["est_wait_minutes"]))
     picked: list[dict[str, Any]] = []
     seen_items: set[str] = set()
 
@@ -959,7 +962,7 @@ def recommend_for_round(
         seen_items.add(c["item_id"])
         picked.append(c)
 
-    picked.sort(key=lambda x: (-x["score"], x["gold_weight"], x["est_wait_minutes"]))
+    picked.sort(key=lambda x: (-x["est_profit_e_min"], -x["score"], x["gold_weight"], x["est_wait_minutes"]))
     return picked
 
 

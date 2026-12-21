@@ -23,10 +23,22 @@
     if (!force && state.snapshot && nowMs - state.snapshotFetchedAt < 55000) {
       return state.snapshot;
     }
-    const bucket = force ? nowMs : Math.floor(nowMs / 60000);
+    const bucket = nowMs;
+    if (state.snapshot) {
+      const version = await fetch(`./data/version.json?v=${bucket}`, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (version.ok && await version.json() === state.snapshot.generated_at) {
+        state.snapshotFetchedAt = nowMs;
+        return state.snapshot;
+      }
+    }
     const resp = await fetch(`./data/market_snapshot.json?v=${bucket}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
     if (!resp.ok) throw new Error(`静态行情快照加载失败 (${resp.status})`);
-    state.snapshot = await resp.json();
+    const next = await resp.json();
+    if (!next.range?.max_hour_ts || next.generated_at < state.snapshot?.generated_at) {
+      throw new Error("行情缺失或版本回退");
+    }
+    state.snapshot = next;
+    state.pairHistory = null;
     state.snapshotFetchedAt = nowMs;
     if (!state.localStore && window.POE2Engine) {
       state.localStore = window.POE2Engine.createStore();
@@ -36,7 +48,7 @@
 
   async function ensurePairHistory() {
     if (state.pairHistory) return state.pairHistory;
-    const bucket = Math.floor(Date.now() / 300000);
+    const bucket = state.snapshot?.generated_at || Date.now();
     const resp = await fetch(`./data/pair_history.json?v=${bucket}`);
     if (!resp.ok) throw new Error(`历史走势加载失败 (${resp.status})`);
     state.pairHistory = await resp.json();
@@ -137,6 +149,16 @@
     return "";
   }
 
+  // Use the quantities actually shown, including integer rounding on each leg.
+  function unitPrice(pay, min, max, symbol, sell = false) {
+    if (!(pay > 0 && min > 0 && max >= min)) return "";
+    const lo = sell ? min / pay : pay / max;
+    const hi = sell ? max / pay : pay / min;
+    const format = n => n.toLocaleString("zh-CN", { maximumSignificantDigits: 6 });
+    const price = lo === hi ? format(lo) : format(lo) + " ~ " + format(hi);
+    return `<div class="unit-price">每 1 个${sell ? "卖出可收" : "买入需付"} ≈ ${price} ${esc(symbol)}</div>`;
+  }
+
   function shortRate(lo, hi, sym) {
     const d = Math.max(lo, hi) >= 10 ? 2 : Math.max(lo, hi) >= 1 ? 3 : 4;
     if (Math.abs(lo - hi) < 1e-4) return `${fmtNum(lo, d)} ${sym}`;
@@ -184,12 +206,22 @@
     return data;
   }
 
+  function convertRates(r, base, amount) {
+    const rates = { D: r?.divine, C: r?.chaos, E: 1 };
+    if (!Object.values(rates).every(n => n > 0) || !Number.isFinite(amount) || amount < 0) return "—";
+    return Object.keys(rates).filter(key => key !== base).map(key => {
+      const value = amount * rates[base] / rates[key];
+      return "≈ " + value.toLocaleString("zh-CN", { maximumSignificantDigits: 6 }) + " " + key;
+    }).join(" ");
+  }
+
+  function updateRates() {
+    $("rates-text").textContent = convertRates(state.data?.rates_e, $("rate-base").value, $("rate-amount").valueAsNumber);
+  }
+
   function renderHeader(data) {
     $("league-name").textContent = data.league || "--";
-    const r = data.rates_e;
-    if (r && r.divine) {
-      $("rates-text").textContent = `1 D ≈ ${fmtNum(r.divine, 1)} E · 1 C ≈ ${fmtNum(r.chaos, 2)} E`;
-    }
+    updateRates();
     renderSync(data);
   }
 
@@ -207,14 +239,15 @@
   function renderSync(data) {
     const level = freshness(data);
     const bg = data?.background_sync || {};
-    const checking = state.manual || bg.is_syncing;
+    const checking = state.initialCheck || bg.is_syncing;
     const failed = state.failed || bg.last_error;
     const label = {fresh:"行情正常", delayed:"行情延迟", expired:"行情已过期", invalid:"无有效行情"}[level];
     const stamp = level === "invalid" ? "" : " · " + fmtHour(data.range.max_hour_ts);
     const color = checking ? "syncing" : failed || blocked(data) ? "error" : level;
     $("sync-dot").className = "status-dot " + color;
     $("sync-text").textContent = checking ? "正在检查行情…" :
-      (failed ? "刷新失败 · " : "") + (failed && level === "fresh" ? "上次行情" : label) + stamp;
+      (failed ? "刷新失败 · " : "") + (failed && level === "fresh" ? "上次行情" : label) + stamp +
+      (state.lastCheck ? " · 上次检查成功 " + state.lastCheck : "");
   }
 
   function computeFingerprint(data) {
@@ -380,6 +413,7 @@
                   <span class="f-col-name">${currencyLabel(o.pay_currency_id, o.pay_name_sc)}</span>
                 </div>
               </div>
+              ${unitPrice(o.pay_qty, o.live_sell_recv_min, o.live_sell_recv_max, sellSym, true)}
               <div class="faustus-ratio">建议比价区间：${shortRate(o.live_sell_price_lo, o.live_sell_price_hi, sellSym)} / 个</div>
             </div>
 
@@ -449,7 +483,8 @@
                 <span class="f-col-name">${currencyLabel(o.pay_currency_id, o.pay_name_sc)}</span>
               </div>
             </div>
-            ${o.ref_price_lo ? `<div class="faustus-ratio">挂单参考比价：${fmtNum(o.ref_price_lo, 3)} ~ ${fmtNum(o.ref_price_hi, 3)}</div>` : ""}
+            ${unitPrice(o.pay_qty, o.recv_qty_min, o.recv_qty_max, leg1 ? o.pay_symbol : o.recv_symbol, !leg1)}
+            ${o.ref_price_lo ? `<div class="faustus-ratio">参考单价：${fmtNum(o.ref_price_lo, 4)} ~ ${fmtNum(o.ref_price_hi, 4)} ${esc(leg1 ? o.pay_symbol : o.recv_symbol)}</div>` : ""}
           </div>
 
           <div class="tc-foot stack-actions">
@@ -534,11 +569,12 @@
                 <span class="f-col-name">${currencyLabel(r.pay_currency_id, r.pay_symbol)}</span>
               </div>
             </div>
+            <div class="unit-price">建议买入 ${fmtInt(r.recv_qty_min)} 个 · 单价 ≈ ${fmtNum(r.pay_qty / r.recv_qty_min, 6)} ${esc(r.pay_symbol)} · 合计 ${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</div>
             <div class="faustus-ratio">比价落在 ${shortRate(r.buy_price_lo, r.buy_price_hi, r.pay_symbol)} / 个 即可挂出</div>
           </div>
 
           <div class="next-step-preview">
-            <span class="ns-left"><span class="ns-title">第 2 步预告（买到后再卖）：</span>按 ${shortRate(r.target_sell_price_lo, r.target_sell_price_hi, r.target_sell_symbol)}</span>
+            <span class="ns-left"><span class="ns-title">第 2 步预告（买到后再卖）：</span>建议卖出 ${fmtInt(r.recv_qty_min)} 个 · 单价 ≈ ${fmtNum(r.sell_recv_min / r.recv_qty_min, 6)} ${esc(r.target_sell_symbol)} · 合计 ${fmtInt(r.sell_recv_min)} ${esc(r.target_sell_symbol)}（按实际到货量调整）</span>
             <span class="ns-right">预计收回 <b>${fmtIntRange(r.sell_recv_min, r.sell_recv_max)} ${currencyLabel(r.target_sell_currency_id, r.target_sell_symbol)}</b></span>
           </div>
 
@@ -619,18 +655,17 @@
   async function loadCurrent(silent = false, forceSnap = false) {
     if (state.loading) return;
     state.loading = true;
-    state.manual = !silent;
-    $("refresh-market").disabled = true;
-    if (state.manual) renderSync(state.data);
+    state.initialCheck = !silent;
+    if (state.initialCheck) renderSync(state.data);
     try {
       await readCurrent(silent, forceSnap);
+      state.lastCheck = new Date().toTimeString().slice(0, 8);
       state.failed = false;
     } catch (err) {
       state.failed = true;
       if (!silent) toast("加载失败：" + err.message);
     } finally {
-      state.manual = state.loading = false;
-      $("refresh-market").disabled = false;
+      state.initialCheck = state.loading = false;
       renderSync(state.data);
     }
   }
@@ -985,14 +1020,15 @@
     $("drawer-backdrop").addEventListener("click", closeDrawer);
 
     // Automatically resync when returning from the game window.
-    window.addEventListener("focus", () => {
-      if (!state.busy && $("end-modal").classList.contains("hidden")) loadCurrent(true);
-    });
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && !state.busy && $("end-modal").classList.contains("hidden")) {
-        loadCurrent(true);
-      }
-    });
+    window.addEventListener("focus", autoRefresh);
+    window.addEventListener("online", autoRefresh);
+    document.addEventListener("visibilitychange", autoRefresh);
+  }
+
+  function autoRefresh() {
+    if (document.hidden) return;
+    if (state.data) render(state.data, true);
+    if (!state.busy) loadCurrent(true, true);
   }
 
   async function init() {
@@ -1005,15 +1041,11 @@
       badge.insertAdjacentHTML("beforebegin", currencyIcon(id));
     });
     bindEvents();
-    $("refresh-market").onclick = () => loadCurrent(false, true);
+    $("rate-amount").addEventListener("input", updateRates);
+    $("rate-base").addEventListener("change", updateRates);
     await loadCurrent(false);
     if (state.pollTimer) clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(() => {
-      if (state.data) render(state.data, true);
-      const tag = document.activeElement?.tagName;
-      if (tag === "INPUT" || state.busy || !$("end-modal").classList.contains("hidden")) return;
-      loadCurrent(true, false);
-    }, state.mode === "static" ? 30000 : 10000);
+    state.pollTimer = setInterval(autoRefresh, state.mode === "static" ? 30000 : 10000);
   }
 
   init();
