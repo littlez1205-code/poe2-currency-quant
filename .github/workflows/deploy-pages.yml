@@ -5,7 +5,7 @@ on:
     branches: ["main"]
   schedule:
     # Run hourly shortly after GGG seals the previous hour's Currency Exchange digest.
-    - cron: "8 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,17 @@ jobs:
 
       - name: Sync GGG hourly snapshots & export static bundle
         run: |
-          poe2-quant export-static --sync --hours 72 --history-hours 72 --out site
+          target=$(( ($(date +%s) / 3600 - 1) * 3600 ))
+          for attempt in 1 2 3; do
+            if poe2-quant export-static --sync --hours 72 --history-hours 72 --out site; then
+              latest=$(jq -er '.range.max_hour_ts' site/data/market_snapshot.json)
+              echo "Latest snapshot: $latest, expected at least $target"
+              if (( latest >= target )); then exit 0; fi
+            fi
+            if (( attempt < 3 )); then sleep 60; fi
+          done
+          echo "::error::Missing previous hour after three attempts. Keeping existing deployment."
+          exit 1
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

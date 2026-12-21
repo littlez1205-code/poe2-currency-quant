@@ -742,3 +742,8 @@ input[type="number"] {
 .wallet-pill .currency-icon, .inline-orb .currency-icon { width: 19px; height: 19px; margin: 0; }
 .f-col-name, .tc-title, #drawer-title { white-space: normal; overflow-wrap: anywhere; }
 .f-col-name { line-height: 1.5; }
+
+#refresh-market { color: var(--teal); background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+#refresh-market:disabled { opacity: .6; cursor: wait; }
+.status-dot.delayed { background: var(--gold); box-shadow: none; }
+.status-dot.syncing { background: #60a5fa; box-shadow: none; }

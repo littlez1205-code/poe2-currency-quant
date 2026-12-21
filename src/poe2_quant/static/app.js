@@ -23,8 +23,8 @@
     if (!force && state.snapshot && nowMs - state.snapshotFetchedAt < 55000) {
       return state.snapshot;
     }
-    const bucket = Math.floor(nowMs / 60000);
-    const resp = await fetch(`./data/market_snapshot.json?v=${bucket}`, { cache: "no-store" });
+    const bucket = force ? nowMs : Math.floor(nowMs / 60000);
+    const resp = await fetch(`./data/market_snapshot.json?v=${bucket}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
     if (!resp.ok) throw new Error(`静态行情快照加载失败 (${resp.status})`);
     state.snapshot = await resp.json();
     state.snapshotFetchedAt = nowMs;
@@ -190,15 +190,31 @@
     if (r && r.divine) {
       $("rates-text").textContent = `1 D ≈ ${fmtNum(r.divine, 1)} E · 1 C ≈ ${fmtNum(r.chaos, 2)} E`;
     }
-    const bg = data.background_sync || {};
-    const dot = $("sync-dot");
-    dot.className = `status-dot${bg.is_syncing ? " syncing" : bg.last_error ? " error" : ""}`;
-    const maxTs = data.range?.max_hour_ts;
-    $("sync-text").textContent = bg.is_syncing
-      ? "正在同步最新小时…"
-      : maxTs
-        ? `行情已同步至 ${fmtHour(maxTs)}`
-        : "暂无行情快照";
+    renderSync(data);
+  }
+
+  function freshness(data) {
+    const ts = Number(data?.range?.max_hour_ts);
+    const age = Date.now() / 1000 - ts;
+    if (!Number.isFinite(age) || ts <= 0 || age < -300) return "invalid";
+    return age >= 10800 ? "expired" : age >= 7200 ? "delayed" : "fresh";
+  }
+
+  function blocked(data) {
+    return ["invalid", "expired"].includes(freshness(data));
+  }
+
+  function renderSync(data) {
+    const level = freshness(data);
+    const bg = data?.background_sync || {};
+    const checking = state.manual || bg.is_syncing;
+    const failed = state.failed || bg.last_error;
+    const label = {fresh:"行情正常", delayed:"行情延迟", expired:"行情已过期", invalid:"无有效行情"}[level];
+    const stamp = level === "invalid" ? "" : " · " + fmtHour(data.range.max_hour_ts);
+    const color = checking ? "syncing" : failed || blocked(data) ? "error" : level;
+    $("sync-dot").className = "status-dot " + color;
+    $("sync-text").textContent = checking ? "正在检查行情…" :
+      (failed ? "刷新失败 · " : "") + (failed && level === "fresh" ? "上次行情" : label) + stamp;
   }
 
   function computeFingerprint(data) {
@@ -227,7 +243,7 @@
   }
 
   function render(data, silent = false) {
-    const fp = computeFingerprint(data);
+    const fp = computeFingerprint(data) + freshness(data);
     state.data = data;
     renderHeader(data);
     if (silent && fp === state.lastFingerprint) {
@@ -464,10 +480,16 @@
   function renderRecs(recs, emptyReason = "none") {
     const countEl = $("recs-count");
     const host = $("recs-list");
+    if (blocked(state.data)) {
+      recs = [];
+      emptyReason = "stale";
+    }
     if (!recs.length) {
       countEl.classList.add("hidden");
       let msg = "当前暂无达到门槛的区间机会，继续安心刷图即可，后台有新数据或挂单释放后会自动更新。";
-      if (emptyReason === "slots_full") {
+      if (emptyReason === "stale") {
+        msg = "行情已过期或不可用，暂停新买单推荐。已有订单仍可管理。";
+      } else if (emptyReason === "slots_full") {
         msg = "当前已有 5 笔交易正在跟进，先等上方挂单成交或撤单空出位置后，会自动补充新推荐。";
       } else if (emptyReason === "action_pending") {
         msg = "上方有多笔「已到货待挂卖单」或「建议撤单」待处理，请先同步处理后再看新买单。";
@@ -595,46 +617,60 @@
   }
 
   async function loadCurrent(silent = false, forceSnap = false) {
+    if (state.loading) return;
+    state.loading = true;
+    state.manual = !silent;
+    $("refresh-market").disabled = true;
+    if (state.manual) renderSync(state.data);
     try {
-      if (state.mode === "detecting") {
-        if (isLikelyStaticHost()) {
-          state.mode = "static";
-        } else {
-          try {
-            const probe = await fetch("./api/round/current", { cache: "no-store" });
-            const ctype = probe.headers.get("Content-Type") || "";
-            if (probe.ok && ctype.includes("application/json")) {
-              const data = await probe.json();
-              if (data && data.ok) {
-                state.mode = "api";
-                render(data, silent);
-                return;
-              }
-            }
-          } catch {
-            // Fall through to static mode
-          }
-          state.mode = "static";
-        }
-      }
-
-      if (state.mode === "static") {
-        const snap = await ensureStaticSnapshot(forceSnap);
-        const data = state.localStore.getCurrentPayload(snap);
-        render(data, silent);
-        return;
-      }
-
-      const resp = await fetch("./api/round/current", { cache: "no-store" });
-      const data = await resp.json();
-      if (!data.ok) {
-        if (!silent) toast(data.error || "加载失败");
-        return;
-      }
-      render(data, silent);
+      await readCurrent(silent, forceSnap);
+      state.failed = false;
     } catch (err) {
-      if (!silent) toast(`加载失败：${err.message}`);
+      state.failed = true;
+      if (!silent) toast("加载失败：" + err.message);
+    } finally {
+      state.manual = state.loading = false;
+      $("refresh-market").disabled = false;
+      renderSync(state.data);
     }
+  }
+
+  async function readCurrent(silent, forceSnap) {
+    if (state.mode === "detecting") {
+      if (isLikelyStaticHost()) {
+        state.mode = "static";
+      } else {
+        try {
+          const probe = await fetch("./api/round/current", { cache: "no-store", signal: AbortSignal.timeout(20000) });
+          const ctype = probe.headers.get("Content-Type") || "";
+          if (probe.ok && ctype.includes("application/json")) {
+            const data = await probe.json();
+            if (data && data.ok) {
+              state.mode = "api";
+              render(data, silent);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to static mode
+        }
+        state.mode = "static";
+      }
+    }
+
+    if (state.mode === "static") {
+      const snap = await ensureStaticSnapshot(forceSnap);
+      const data = state.localStore.getCurrentPayload(snap);
+      render(data, silent);
+      return;
+    }
+
+    const resp = await fetch("./api/round/current", { cache: "no-store", signal: AbortSignal.timeout(20000) });
+    const data = await resp.json();
+    if (!data.ok) {
+      throw new Error(data.error || "加载失败");
+    }
+    render(data, silent);
   }
 
   async function handleStart() {
@@ -660,6 +696,7 @@
 
   async function handlePlace(btn, rec) {
     if (!rec || state.busy) return;
+    if (blocked(state.data)) return toast("行情已过期，请刷新行情");
     state.busy = true;
     const orig = btn.textContent;
     btn.disabled = true;
@@ -968,9 +1005,11 @@
       badge.insertAdjacentHTML("beforebegin", currencyIcon(id));
     });
     bindEvents();
+    $("refresh-market").onclick = () => loadCurrent(false, true);
     await loadCurrent(false);
     if (state.pollTimer) clearInterval(state.pollTimer);
     state.pollTimer = setInterval(() => {
+      if (state.data) render(state.data, true);
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || state.busy || !$("end-modal").classList.contains("hidden")) return;
       loadCurrent(true, false);
