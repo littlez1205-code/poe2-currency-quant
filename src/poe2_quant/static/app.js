@@ -150,8 +150,8 @@
       return;
     }
     const W = 1120;
-    const H = 310;
-    const pad = { l: 64, r: 28, t: 22, b: 44 };
+    const H = 315;
+    const pad = { l: 78, r: 44, t: 22, b: 46 };
     const pw = W - pad.l - pad.r;
     const ph = H - pad.t - pad.b;
 
@@ -195,6 +195,47 @@
             .join(" ")}" />`
         : "";
 
+    // Place labels with simple vertical collision avoidance and right-edge flipping.
+    const placedLabels = [];
+    const labelMap = new Map();
+    const toLabel = rows
+      .filter((r) => r.is_pareto || r.rank <= 6)
+      .slice(0, 14)
+      .sort((a, b) => a.rank - b.rank);
+    for (const r of toLabel) {
+      const cx = xOf(r.est_fill_minutes);
+      const cy = yOf(r.adj_gold_eff);
+      const rad = 5 + 9 * Math.sqrt(Math.max(0, r.hourly_slot_profit) / maxSlot);
+      const alignEnd = cx > W - 150;
+      const lx = alignEnd ? cx - rad - 5 : cx + rad + 5;
+      let ly = cy + 4;
+      const approxW = Math.max(48, r.name_sc.length * 11);
+      const lxMin = alignEnd ? lx - approxW : lx;
+      const lxMax = alignEnd ? lx : lx + approxW;
+      let ok = false;
+      for (const dy of [0, -13, 13, -26, 26]) {
+        const candY = ly + dy;
+        if (candY < pad.t + 10 || candY > pad.t + ph - 4) continue;
+        const collides = placedLabels.some(
+          (p) => Math.abs(p.y - candY) < 12 && !(lxMax < p.xMin || lxMin > p.xMax)
+        );
+        if (!collides) {
+          ly = candY;
+          ok = true;
+          break;
+        }
+      }
+      if (ok) {
+        placedLabels.push({ xMin: lxMin, xMax: lxMax, y: ly });
+        labelMap.set(r.item_id, {
+          x: lx,
+          y: ly,
+          anchor: alignEnd ? "end" : "start",
+          fill: r.is_pareto ? "#e8c882" : "#cbd5e1",
+        });
+      }
+    }
+
     const bubbles = rows
       .slice()
       .reverse()
@@ -206,10 +247,10 @@
         const stroke = r.is_pareto ? "#d9b066" : "rgba(255,255,255,0.22)";
         const sw = r.is_pareto ? 2.4 : 1;
         const tip = `${r.name_sc} (${r.name_en})\n总分 ${r.score_total} | 安全 ${r.score_safety}\n风调每万金 ${r.adj_gold_eff} | 预计耗时 ${r.est_fill_minutes}m\n整数方案: ${r.lot.base_in}→${r.lot.qty_item}→${r.lot.base_out}`;
-        const label =
-          r.is_pareto || r.rank <= 6
-            ? `<text x="${cx + rad + 4}" y="${cy + 4}" fill="${r.is_pareto ? "#e8c882" : "#cbd5e1"}" font-size="11">${esc(r.name_sc)}</text>`
-            : "";
+        const lm = labelMap.get(r.item_id);
+        const label = lm
+          ? `<text x="${lm.x.toFixed(1)}" y="${lm.y.toFixed(1)}" text-anchor="${lm.anchor}" fill="${lm.fill}" font-size="11">${esc(r.name_sc)}</text>`
+          : "";
         return `<g class="bubble" data-item-id="${esc(r.item_id)}">
                   <title>${esc(tip)}</title>
                   <circle cx="${cx}" cy="${cy}" r="${rad.toFixed(1)}" fill="${fill}" fill-opacity="0.72" stroke="${stroke}" stroke-width="${sw}" />
@@ -225,7 +266,7 @@
       ${paretoLine}
       ${bubbles}
       <text x="${pad.l + pw / 2}" y="${H - 2}" fill="#93a1b8" font-size="11.5" text-anchor="middle">预计单轮周转耗时（分钟，对数轴，越靠左越快）</text>
-      <text x="16" y="${pad.t + ph / 2}" fill="#93a1b8" font-size="11.5" text-anchor="middle" transform="rotate(-90 16 ${pad.t + ph / 2})">风险调整每万金净收益</text>
+      <text x="15" y="${pad.t + ph / 2}" fill="#93a1b8" font-size="11.5" text-anchor="middle" transform="rotate(-90 15 ${pad.t + ph / 2})">风险调整每万金净收益</text>
     </svg>`;
 
     host.querySelectorAll(".bubble").forEach((el) => {
