@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>POE2 被动交易助手</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=desk1" />
 </head>
 <body>
   <header class="topbar">
@@ -37,33 +37,11 @@
     <!-- ==================== STATE 1: START NEW ROUND ==================== -->
     <section id="round-start-panel" class="surface start-card hidden">
       <div class="start-hero">
-        <h2>开启本轮交易规划</h2>
-        <p class="subcopy">只需填入你愿意拿来周转的通货数量，其余数据采集、区间计算和撤单提醒全部自动完成。</p>
+        <h2>本轮可用资金</h2>
+        <p class="subcopy">输入本轮可用于挂单的数量。已占用的通货请扣除。</p>
       </div>
 
-      <ol class="howto-steps" aria-label="使用步骤">
-        <li class="howto-step">
-          <span class="step-num">1</span>
-          <div>
-            <strong>录入可用仓位</strong>
-            <span>下方填入 D / C / E</span>
-          </div>
-        </li>
-        <li class="howto-step">
-          <span class="step-num">2</span>
-          <div>
-            <strong>照推荐挂买单</strong>
-            <span>去游戏挂好再点网页打卡</span>
-          </div>
-        </li>
-        <li class="howto-step">
-          <span class="step-num">3</span>
-          <div>
-            <strong>刷图间隙点同步</strong>
-            <span>成交挂卖或撤单，随时结算</span>
-          </div>
-        </li>
-      </ol>
+
 
       <div class="start-inputs">
         <label class="wallet-input-card is-d">
@@ -94,7 +72,7 @@
           <span class="label-xs">起始折合总值</span>
           <strong id="start-total-e" class="tabular">≈ 100 E</strong>
         </div>
-        <button id="btn-start-round" class="btn btn-gold btn-lg" type="button">开启本轮交易规划 →</button>
+        <button id="btn-start-round" class="btn btn-gold btn-lg" type="button">开始交易 →</button>
       </div>
     </section>
 
@@ -102,8 +80,8 @@
     <section id="round-cockpit" class="surface cockpit hidden">
       <div class="cockpit-zone cockpit-wallet">
         <div class="zone-head">
-          <span class="label-xs">当前可用仓位</span>
-          <button id="btn-edit-wallet" class="link-action" type="button">修改可用仓位</button>
+          <span class="label-xs">可用余额</span>
+          <button id="btn-edit-wallet" class="link-action" type="button">调整余额</button>
         </div>
         <div id="rb-avail" class="wallet-row"></div>
         <div id="rb-meta" class="zone-sub tabular"></div>
@@ -118,14 +96,14 @@
       </div>
 
       <div class="cockpit-actions">
-        <button id="btn-open-end" class="btn btn-outline-danger btn-sm" type="button">结束本轮并结算</button>
+        <button id="btn-open-end" class="btn btn-outline-danger btn-sm" type="button">结算本轮</button>
       </div>
     </section>
 
     <!-- Inline wallet editor -->
     <section id="wallet-edit-box" class="surface wallet-edit hidden">
       <div class="wallet-edit-title">
-        <strong>修改当前可用仓位</strong>
+        <strong>修改可用余额</strong>
         <span class="subcopy">只改游戏里真正空闲可用于新挂单的数量</span>
       </div>
       <div class="wallet-edit-fields">
@@ -143,10 +121,10 @@
     <section id="orders-panel" class="block hidden">
       <div class="block-head">
         <div class="block-title-row">
-          <h2>正在跟进的交易</h2>
+          <h2>挂单与持仓</h2>
           <span id="orders-count" class="count-pill hidden">0</span>
         </div>
-        <p class="block-sub">每一笔都会按「① 挂买单拿货 → ② 挂卖单变现」两步跟进，超时或行情偏离时会自动提醒撤单。</p>
+        <p class="block-sub">在游戏完成操作后，登记对应状态。</p>
       </div>
       <div id="active-orders-list" class="card-grid"></div>
     </section>
@@ -155,10 +133,10 @@
     <section id="recs-panel" class="block hidden">
       <div class="block-head">
         <div class="block-title-row">
-          <h2>推荐尝试的区间机会</h2>
+          <h2>交易推荐</h2>
           <span id="recs-count" class="count-pill hidden">0</span>
         </div>
-        <p class="block-sub">只推荐整笔保守预估净赚 ≥ 100 E 的机会，按净收益下限排序。部分成交时，请按实际数量核算。</p>
+        <p class="block-sub">整笔预估净赚 ≥ 100 E，按收益下限排序。部分成交按实际数量核算。</p>
       </div>
       <div id="recs-list" class="card-grid"></div>
     </section>
@@ -215,7 +193,7 @@
   <div id="end-backdrop" class="backdrop hidden"></div>
   <div id="end-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="end-modal-title">
     <div class="modal-head">
-      <h3 id="end-modal-title">结束本轮并结算</h3>
+      <h3 id="end-modal-title">结算本轮</h3>
       <button id="btn-close-end" class="icon-btn" type="button" title="关闭">×</button>
     </div>
     <div class="modal-body">
@@ -257,6 +235,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script src="./engine.js?v=auto-unit-1"></script>
   <script src="./currencies.js"></script>
-  <script src="./app.js?v=auto-unit-2"></script>
+  <script src="./app.js?v=desk1"></script>
 </body>
 </html>

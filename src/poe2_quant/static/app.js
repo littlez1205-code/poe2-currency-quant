@@ -137,12 +137,6 @@
     toast._t = setTimeout(() => el.classList.add("hidden"), ms);
   }
 
-  function goldChipClass(level) {
-    if (level === "省金") return "chip-ok";
-    if (level === "费金") return "chip-warn";
-    return "chip-gold";
-  }
-
   function pnlClass(lo, hi) {
     if (Number(lo) >= 0) return "pnl-pos";
     if (Number(hi) < 0) return "pnl-neg";
@@ -156,17 +150,7 @@
     const hi = sell ? max / pay : pay / min;
     const format = n => n.toLocaleString("zh-CN", { maximumSignificantDigits: 6 });
     const price = lo === hi ? format(lo) : format(lo) + " ~ " + format(hi);
-    return `<div class="unit-price">每 1 个${sell ? "卖出可收" : "买入需付"} ≈ ${price} ${esc(symbol)}</div>`;
-  }
-
-  function shortRate(lo, hi, sym) {
-    const d = Math.max(lo, hi) >= 10 ? 2 : Math.max(lo, hi) >= 1 ? 3 : 4;
-    if (Math.abs(lo - hi) < 1e-4) return `${fmtNum(lo, d)} ${sym}`;
-    return `${fmtNum(lo, d)} ~ ${fmtNum(hi, d)} ${sym}`;
-  }
-
-  function isCoreSymbol(sym) {
-    return sym === "D" || sym === "C" || sym === "E";
+    return `<div class="unit-price">${sell ? "卖出" : "买入"}单价 ≈ ${price} ${esc(symbol)}</div>`;
   }
 
   function orbBadge(sym, small = false) {
@@ -234,7 +218,7 @@
     const checking = state.initialCheck || bg.is_syncing;
     const failed = state.failed || bg.last_error;
     const label = {fresh:"行情正常", delayed:"行情延迟", expired:"行情已过期", invalid:"无有效行情"}[level];
-    const stamp = level === "invalid" ? "" : " · " + fmtHour(data.range.max_hour_ts);
+    const stamp = level === "invalid" ? "" : " · " + fmtHour(data.range.max_hour_ts) + "–" + fmtHour(Number(data.range.max_hour_ts) + 3600).slice(-5);
     const color = checking ? "syncing" : failed || blocked(data) ? "error" : level;
     $("sync-dot").className = "status-dot " + color;
     $("sync-text").textContent = checking ? "正在检查行情…" :
@@ -333,168 +317,54 @@
     renderPast(data.past_rounds || [], pastDetails);
   }
 
-  function stepTracker(step1State, step2State, s1Text, s2Text) {
-    const icon = (st, num) => (st === "done" ? "✓" : st === "err" ? "!" : num);
-    return `
-      <div class="step-tracker">
-        <span class="st-item is-${step1State}"><i class="st-dot">${icon(step1State, 1)}</i>${esc(s1Text)}</span>
-        <span class="st-line"></span>
-        <span class="st-item is-${step2State}"><i class="st-dot">${icon(step2State, 2)}</i>${esc(s2Text)}</span>
-      </div>
-    `;
+  function tradeName(id, fallback, base, status) {
+    const item = catalog.items[id];
+    return `<div class="asset">
+      ${currencyIcon(id)}<div><strong>${esc(item?.tc || fallback || id)}</strong>
+      <small>${esc(item?.en || "")}</small>
+      <div class="trade-status">${esc(status)} <button type="button" class="trend" data-open-item="${esc(id)}" data-open-base="${esc(base)}">72h 走势</button></div>
+      </div></div>`;
+  }
+
+  function quote(label, value, note) {
+    return `<div class="quote"><small>${label}</small><strong>${value}</strong>${note}</div>`;
+  }
+
+  function profit(lo, hi, note, label = "整笔预估净收益") {
+    return quote(label, `<span class="${pnlClass(lo, hi)}">${fmtRange(lo, hi, " E", true)}</span>`, `<small>${note}</small>`);
   }
 
   function renderOrders(orders) {
-    const countEl = $("orders-count");
+    $("orders-panel").classList.toggle("hidden", !orders.length);
+    $("orders-count").textContent = orders.length;
     const host = $("active-orders-list");
-    if (!orders.length) {
-      countEl.classList.add("hidden");
-      host.innerHTML = `
-        <div class="empty-guide">
-          <span class="empty-guide-icon">↓</span>
-          <span>还没有在途挂单 —— 请从下方挑一条方案，<strong>先去游戏交易所挂好第 1 步买单</strong>，再点卡片上的「已在游戏挂出买单」。</span>
+    host.innerHTML = orders.map(o => {
+      const alert = ["cancel_stale", "cancel_drifted"].includes(o.advice_code);
+      const holding = o.status === "holding";
+      const buy = Number(o.leg) === 1;
+      const id = buy ? o.recv_currency_id : o.pay_currency_id;
+      const base = holding ? o.live_sell_currency_id || o.target_sell_currency_id : buy ? o.pay_currency_id : o.recv_currency_id;
+      const sym = holding ? o.live_sell_symbol || o.target_sell_symbol : buy ? o.pay_symbol : o.recv_symbol;
+      const min = holding ? o.live_sell_recv_min : o.recv_qty_min;
+      const max = holding ? o.live_sell_recv_max : o.recv_qty_max;
+      const status = holding ? "待挂卖单" : (buy ? "买单" : "卖单") + " · 已挂 " + fmtNum(o.age_minutes, 0) + " 分钟";
+      const action = (act, text, style) => `<button class="btn btn-sm ${style}" type="button" data-act="${act}" data-oid="${o.id}">${text}</button>`;
+      return `<article class="deal ${alert ? "alert" : holding ? "holding" : ""}">
+        ${tradeName(id, buy ? o.recv_name_sc : o.pay_name_sc, base, status)}
+        <div class="pair">
+          ${quote("左 · 我需要", fmtIntRange(min, max) + (buy ? " 个" : " " + esc(sym)), "")}
+          ${quote("右 · 我拥有", fmtInt(o.pay_qty) + (buy ? " " + esc(sym) : " 个"), "")}
+          ${unitPrice(o.pay_qty, min, max, sym, !buy)}
         </div>
-      `;
-      return;
-    }
-
-    countEl.textContent = `${orders.length}`;
-    countEl.classList.remove("hidden");
-
-    host.innerHTML = orders
-      .map((o) => {
-        const isAlert = o.advice_code === "cancel_stale" || o.advice_code === "cancel_drifted";
-        const isHolding = o.status === "holding";
-
-        if (isHolding) {
-          const sellSym = o.live_sell_symbol || o.target_sell_symbol;
-          const sellCid = o.live_sell_currency_id || o.target_sell_currency_id;
-          return `<article class="trade-card is-holding">
-            <div class="tc-head">
-              <div class="tc-title-wrap">
-                <div class="tc-title">${currencyLabel(o.pay_currency_id, o.pay_name_sc)} × ${fmtInt(o.pay_qty)}</div>
-                <div class="tc-tags">
-                  <span class="chip chip-gold">待去游戏挂卖单</span>
-                  ${o.live_gold_level ? `<span class="chip ${goldChipClass(o.live_gold_level)}">${esc(o.live_gold_level)}</span>` : ""}
-                </div>
-              </div>
-              <button class="chart-btn" type="button" data-open-item="${esc(o.pay_currency_id)}" data-open-base="${esc(sellCid)}">72h 走势</button>
-            </div>
-
-            ${stepTracker("done", "now", "买单已到货", "去挂卖单变现")}
-
-            <div class="guide-banner is-gold">
-              第 1 步已买到货！请打开游戏交易所，按下面左右栏挂出第 2 步卖单（数量按保守下沿推算）。
-            </div>
-
-            <div class="faustus-box is-sell">
-              <div class="faustus-label">
-                <span>第 2 步：去游戏交易所这样填</span>
-                <span>卖单</span>
-              </div>
-              <div class="faustus-cols">
-                <div class="f-col">
-                  <span class="f-col-lbl">左 · 我需要 (I Want)</span>
-                  <span class="f-col-val">${fmtIntRange(o.live_sell_recv_min, o.live_sell_recv_max)}</span>
-                  <span class="f-col-name">${currencyLabel(sellCid, sellSym)}</span>
-                </div>
-                <span class="f-arrow">⇄</span>
-                <div class="f-col">
-                  <span class="f-col-lbl">右 · 我拥有 (I Have)</span>
-                  <span class="f-col-val">${fmtInt(o.pay_qty)} 个</span>
-                  <span class="f-col-name">${currencyLabel(o.pay_currency_id, o.pay_name_sc)}</span>
-                </div>
-              </div>
-              ${unitPrice(o.pay_qty, o.live_sell_recv_min, o.live_sell_recv_max, sellSym, true)}
-              <div class="faustus-ratio">建议比价区间：${shortRate(o.live_sell_price_lo, o.live_sell_price_hi, sellSym)} / 个</div>
-            </div>
-
-            <div class="tc-foot stack-actions">
-              <div class="tc-metrics">
-                <div class="tc-pnl-row">
-                  <span class="tc-pnl-lbl">预计本笔盈亏</span>
-                  <span class="tc-pnl ${pnlClass(o.live_pnl_e_min, o.live_pnl_e_max)}">${fmtRange(o.live_pnl_e_min, o.live_pnl_e_max, " E", true)}</span>
-                </div>
-                <span class="tc-sub">本腿预估耗金 ${fmtGoldRange(o.live_gold_min, o.live_gold_max)}</span>
-              </div>
-              <div class="tc-btns full-row">
-                <button class="btn btn-gold btn-sm" type="button" data-act="place_sell" data-oid="${o.id}">已在游戏挂出卖单</button>
-                <button class="btn btn-teal btn-sm" type="button" data-act="fill" data-oid="${o.id}">已直接卖出成交</button>
-              </div>
-              <div class="tc-btns" style="justify-content:flex-end">
-                <button class="btn btn-ghost-plain btn-xs" type="button" data-act="abandon" data-oid="${o.id}">自留不卖了（移出跟踪）</button>
-              </div>
-            </div>
-          </article>`;
-        }
-
-        const leg1 = Number(o.leg) === 1;
-        const recvIsCore = isCoreSymbol(o.recv_symbol);
-        const itemIdForChart = leg1 ? o.recv_currency_id : o.pay_currency_id;
-        const baseIdForChart = leg1 ? o.pay_currency_id : o.recv_currency_id;
-        const fillLabel = leg1
-          ? (recvIsCore ? "✓ 买单已成交入账" : "✓ 买单已成交，去挂卖单")
-          : "✓ 卖单已成交（收回入账）";
-        const cancelLabel = leg1
-          ? "✕ 已在游戏撤单（退回本金）"
-          : "✕ 已取消卖单（重定卖价）";
-
-        return `<article class="trade-card${isAlert ? " is-alert" : ""}">
-          <div class="tc-head">
-            <div class="tc-title-wrap">
-              <div class="tc-title">${currencyLabel(itemIdForChart, leg1 ? o.recv_name_sc : o.pay_name_sc)}</div>
-              <div class="tc-tags">
-                <span class="chip ${isAlert ? "chip-warn" : "chip-gold"}">${leg1 ? "买单等待中" : "卖单等待中"}</span>
-                <span class="chip tabular">已挂 ${fmtNum(o.age_minutes, 0)} 分钟</span>
-              </div>
-            </div>
-            <button class="chart-btn" type="button" data-open-item="${esc(itemIdForChart)}" data-open-base="${esc(baseIdForChart)}">72h 走势</button>
-          </div>
-
-          ${leg1
-            ? stepTracker(isAlert ? "err" : "now", "todo", isAlert ? "建议撤单关闭" : "等待买单成交", "成交后挂卖")
-            : stepTracker("done", isAlert ? "err" : "now", "买单已成交", isAlert ? "建议取消重挂" : "等待卖单成交")}
-
-          ${isAlert ? `<div class="guide-banner is-warn"><strong>${esc(o.advice_label)}：</strong>${esc(o.advice_reason)}</div>` : ""}
-
-          <div class="faustus-box">
-            <div class="faustus-label">
-              <span>${leg1 ? "当前挂单（买单）" : "当前挂单（卖单）"}</span>
-              <span>${leg1 ? "等成交或撤单" : "等收回通货"}</span>
-            </div>
-            <div class="faustus-cols">
-              <div class="f-col">
-                <span class="f-col-lbl">左 · 我需要 (I Want)</span>
-                <span class="f-col-val">${fmtIntRange(o.recv_qty_min, o.recv_qty_max)}</span>
-                <span class="f-col-name">${currencyLabel(o.recv_currency_id, o.recv_name_sc)}</span>
-              </div>
-              <span class="f-arrow">⇄</span>
-              <div class="f-col">
-                <span class="f-col-lbl">右 · 我拥有 (I Have)</span>
-                <span class="f-col-val">${fmtInt(o.pay_qty)}</span>
-                <span class="f-col-name">${currencyLabel(o.pay_currency_id, o.pay_name_sc)}</span>
-              </div>
-            </div>
-            ${unitPrice(o.pay_qty, o.recv_qty_min, o.recv_qty_max, leg1 ? o.pay_symbol : o.recv_symbol, !leg1)}
-            ${o.ref_price_lo ? `<div class="faustus-ratio">参考单价：${fmtNum(o.ref_price_lo, 4)} ~ ${fmtNum(o.ref_price_hi, 4)} ${esc(leg1 ? o.pay_symbol : o.recv_symbol)}</div>` : ""}
-          </div>
-
-          <div class="tc-foot stack-actions">
-            <div class="tc-metrics">
-              <div class="tc-pnl-row">
-                <span class="tc-pnl-lbl">预估净赚</span>
-                <span class="tc-pnl ${pnlClass(o.est_profit_e_min, o.est_profit_e_max)}">${fmtRange(o.est_profit_e_min, o.est_profit_e_max, " E", true)}</span>
-              </div>
-              <span class="tc-sub">已记预估耗金 ${fmtGoldRange(o.gold_min, o.gold_max)}</span>
-            </div>
-            <div class="tc-btns full-row">
-              <button class="btn btn-teal btn-sm" type="button" data-act="fill" data-oid="${o.id}">${fillLabel}</button>
-              <button class="btn ${isAlert ? "btn-danger" : "btn-subtle"} btn-sm" type="button" data-act="cancel" data-oid="${o.id}">${cancelLabel}</button>
-            </div>
-          </div>
-        </article>`;
-      })
-      .join("");
+        ${holding ? profit(o.live_pnl_e_min, o.live_pnl_e_max, "卖出耗金 " + fmtGoldRange(o.live_gold_min, o.live_gold_max), "持仓预估盈亏") :
+          profit(o.est_profit_e_min, o.est_profit_e_max, "耗金 " + fmtGoldRange(o.gold_min, o.gold_max))}
+        <div class="deal-actions">${holding ?
+          action("place_sell", "已挂卖单", "btn-gold") + action("fill", "已直接卖出", "btn-subtle") + action("abandon", "自留，移出跟踪", "btn-ghost-plain") :
+          action("fill", buy ? "买单已成交" : "卖单已成交", "btn-teal") + action("cancel", buy ? "已撤单，退回本金" : "已撤单，保留持仓", alert ? "btn-danger" : "btn-subtle")}
+        </div>
+        ${alert ? `<div class="warning">${esc(o.advice_label)} · ${esc(o.advice_reason)}</div>` : ""}
+      </article>`;
+    }).join("");
 
     host.querySelectorAll("button[data-act]").forEach((btn) => {
       btn.addEventListener("click", () => handleOrderAction(btn, Number(btn.dataset.oid), btn.dataset.act));
@@ -513,7 +383,7 @@
     }
     if (!recs.length) {
       countEl.classList.add("hidden");
-      let msg = "当前暂无达到门槛的区间机会，继续安心刷图即可，后台有新数据或挂单释放后会自动更新。";
+      let msg = "暂无符合收益门槛的交易，行情更新后自动重算。";
       if (emptyReason === "stale") {
         msg = "行情已过期或不可用，暂停新买单推荐。已有订单仍可管理。";
       } else if (emptyReason === "slots_full") {
@@ -525,66 +395,26 @@
       return;
     }
 
-    countEl.textContent = `${recs.length} 条`;
+    countEl.textContent = recs.length;
     countEl.classList.remove("hidden");
 
-    host.innerHTML = recs
-      .map(
-        (r, idx) => `<article class="trade-card">
-          <div class="tc-head">
-            <div class="tc-title-wrap">
-              <div class="tc-title">${currencyLabel(r.item_id, r.item_name_sc)}</div>
-              <div class="tc-tags">
-                <span class="chip">${esc(r.strategy_label)}</span>
-                <span class="chip ${goldChipClass(r.gold_level)}">${esc(r.gold_level)}</span>
-                ${r.category_sc ? `<span class="chip">${esc(r.category_sc)}</span>` : ""}
-              </div>
-            </div>
-            <button class="chart-btn" type="button" data-open-item="${esc(r.item_id)}" data-open-base="${esc(r.pay_currency_id)}">72h 走势</button>
-          </div>
-
-          <div class="faustus-box is-primary">
-            <div class="faustus-label">
-              <span>第 1 步：现在去游戏交易所这样填</span>
-              <span>买单</span>
-            </div>
-            <div class="faustus-cols">
-              <div class="f-col">
-                <span class="f-col-lbl">左 · 我需要 (I Want)</span>
-                <span class="f-col-val">${fmtIntRange(r.recv_qty_min, r.recv_qty_max)} 个</span>
-                <span class="f-col-name">${currencyLabel(r.item_id, r.item_name_sc)}</span>
-              </div>
-              <span class="f-arrow">⇄</span>
-              <div class="f-col">
-                <span class="f-col-lbl">右 · 我拥有 (I Have)</span>
-                <span class="f-col-val">${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</span>
-                <span class="f-col-name">${currencyLabel(r.pay_currency_id, r.pay_symbol)}</span>
-              </div>
-            </div>
-            <div class="unit-price">建议买入 ${fmtInt(r.recv_qty_min)} 个 · 单价 ≈ ${fmtNum(r.pay_qty / r.recv_qty_min, 6)} ${esc(r.pay_symbol)} · 合计 ${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</div>
-            <div class="faustus-ratio">比价落在 ${shortRate(r.buy_price_lo, r.buy_price_hi, r.pay_symbol)} / 个 即可挂出</div>
-          </div>
-
-          <div class="next-step-preview">
-            <span class="ns-left"><span class="ns-title">第 2 步预告（买到后再卖）：</span>建议卖出 ${fmtInt(r.recv_qty_min)} 个 · 单价 ≈ ${fmtNum(r.sell_recv_min / r.recv_qty_min, 6)} ${esc(r.target_sell_symbol)} · 合计 ${fmtInt(r.sell_recv_min)} ${esc(r.target_sell_symbol)}（按实际到货量调整）</span>
-            <span class="ns-right">预计收回 <b>${fmtIntRange(r.sell_recv_min, r.sell_recv_max)} ${currencyLabel(r.target_sell_currency_id, r.target_sell_symbol)}</b></span>
-          </div>
-
-          <div class="tc-foot">
-            <div class="tc-metrics">
-              <div class="tc-pnl-row">
-                <span class="tc-pnl-lbl">预估净赚</span>
-                <span class="tc-pnl ${pnlClass(r.est_profit_e_min, r.est_profit_e_max)}">${fmtRange(r.est_profit_e_min, r.est_profit_e_max, " E", true)}</span>
-              </div>
-              <span class="tc-sub">约等 ${fmtInt(r.est_wait_minutes)} 分钟 · 双腿 ${fmtGoldRange(r.gold_min, r.gold_max)}</span>
-            </div>
-            <div class="tc-btns">
-              <button class="btn btn-gold btn-sm" type="button" data-place-idx="${idx}">已在游戏挂出买单</button>
-            </div>
-          </div>
-        </article>`
-      )
-      .join("");
+    host.innerHTML = recs.map((r, idx) => {
+      const qty = r.recv_qty_min;
+      const price = (total, sym) => `<small>单价 ≈ ${fmtNum(total / qty, 6)} ${esc(sym)}</small>`;
+      return `<article class="deal">
+        ${tradeName(r.item_id, r.item_name_sc, r.pay_currency_id, r.strategy_label)}
+        <div class="pair">
+          ${quote("买入 · 支付", fmtInt(r.pay_qty) + " " + esc(r.pay_symbol), price(r.pay_qty, r.pay_symbol))}
+          ${quote("卖出 · 收回", fmtInt(r.sell_recv_min) + " " + esc(r.target_sell_symbol), price(r.sell_recv_min, r.target_sell_symbol))}
+          <div class="quantity">建议买卖 ${fmtInt(qty)} 个 <span>· 约 ${fmtInt(r.est_wait_minutes)} 分钟</span></div>
+        </div>
+        ${profit(r.est_profit_e_min, r.est_profit_e_max, "耗金 " + fmtGoldRange(r.gold_min, r.gold_max) + " · 每个约 " + fmtNum(r.est_profit_e_min / qty, 2) + " E")}
+        <div class="deal-actions">
+          <button class="btn btn-gold btn-sm" type="button" data-place-idx="${idx}">已挂买单</button>
+          <small>左 ${fmtInt(qty)} 个 · 右 ${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</small>
+        </div>
+      </article>`;
+    }).join("");
 
     host.querySelectorAll("button[data-place-idx]").forEach((btn) => {
       btn.addEventListener("click", () => handlePlace(btn, recs[Number(btn.dataset.placeIdx)]));
