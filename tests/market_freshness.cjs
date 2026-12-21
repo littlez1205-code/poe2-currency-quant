@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync("src/poe2_quant/static/app.js", "utf8");
 const context = { window: {}, Date: { now: () => 100000000 } };
-vm.runInNewContext(source.replace("  init();", "  Object.assign(globalThis, { freshness, blocked, unitPrice, convertRates, ensureStaticSnapshot, state });"), context);
+vm.runInNewContext(source.replace("  init();", "  Object.assign(globalThis, { freshness, blocked, unitPrice, rateLine, ensureStaticSnapshot, state });"), context);
 for (const [age, level, block] of [
   [7199, "fresh", false], [7200, "delayed", false],
   [10799, "delayed", false], [10800, "expired", true],
@@ -15,9 +15,8 @@ for (const [age, level, block] of [
 }
 
 const rates = { divine: 300, chaos: 12 };
-assert.equal(context.convertRates(rates, "D", 1), "≈ 25 C ≈ 300 E");
-assert.equal(context.convertRates(rates, "C", 25), "≈ 1 D ≈ 300 E");
-assert.equal(context.convertRates(rates, "E", 600), "≈ 2 D ≈ 50 C");
+assert.equal(context.rateLine(rates), "1 D ≈ 25 C ≈ 300 E");
+assert.equal(context.rateLine({ divine: 301.8, chaos: 12.45 }), "1 D ≈ 24.24 C ≈ 301.8 E");
 assert.match(context.unitPrice(60, 3, 4, "E"), /15 ~ 20 E/);
 assert.match(context.unitPrice(3, 60, 90, "C", true), /20 ~ 30 C/);
 context.AbortSignal = AbortSignal;

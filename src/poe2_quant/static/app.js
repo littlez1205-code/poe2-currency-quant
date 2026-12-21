@@ -206,22 +206,14 @@
     return data;
   }
 
-  function convertRates(r, base, amount) {
-    const rates = { D: r?.divine, C: r?.chaos, E: 1 };
-    if (!Object.values(rates).every(n => n > 0) || !Number.isFinite(amount) || amount < 0) return "—";
-    return Object.keys(rates).filter(key => key !== base).map(key => {
-      const value = amount * rates[base] / rates[key];
-      return "≈ " + value.toLocaleString("zh-CN", { maximumSignificantDigits: 6 }) + " " + key;
-    }).join(" ");
-  }
-
-  function updateRates() {
-    $("rates-text").textContent = convertRates(state.data?.rates_e, $("rate-base").value, $("rate-amount").valueAsNumber);
+  function rateLine(r) {
+    if (!(r?.divine > 0 && r?.chaos > 0)) return "1 D ≈ -- C ≈ -- E";
+    return `1 D ≈ ${fmtNum(r.divine / r.chaos, 2)} C ≈ ${fmtNum(r.divine, 1)} E`;
   }
 
   function renderHeader(data) {
     $("league-name").textContent = data.league || "--";
-    updateRates();
+    $("rates-text").textContent = rateLine(data.rates_e);
     renderSync(data);
   }
 
@@ -246,8 +238,8 @@
     const color = checking ? "syncing" : failed || blocked(data) ? "error" : level;
     $("sync-dot").className = "status-dot " + color;
     $("sync-text").textContent = checking ? "正在检查行情…" :
-      (failed ? "刷新失败 · " : "") + (failed && level === "fresh" ? "上次行情" : label) + stamp +
-      (state.lastCheck ? " · 上次检查成功 " + state.lastCheck : "");
+      (failed ? "刷新失败 · " : "") + (failed && level === "fresh" ? "上次行情" : label) + stamp;
+    $("sync-text").title = state.lastCheck ? "上次自动检查成功 " + state.lastCheck : "正在检查行情";
   }
 
   function computeFingerprint(data) {
@@ -1041,8 +1033,6 @@
       badge.insertAdjacentHTML("beforebegin", currencyIcon(id));
     });
     bindEvents();
-    $("rate-amount").addEventListener("input", updateRates);
-    $("rate-base").addEventListener("change", updateRates);
     await loadCurrent(false);
     if (state.pollTimer) clearInterval(state.pollTimer);
     state.pollTimer = setInterval(autoRefresh, state.mode === "static" ? 30000 : 10000);

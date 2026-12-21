@@ -24,9 +24,7 @@
 
       <div class="topbar-right">
         <div class="rate-chip">
-          <input id="rate-amount" aria-label="速查数量" type="number" min="0" step="any" value="1">
-          <select id="rate-base" aria-label="速查币种"><option>D</option><option>C</option><option>E</option></select>
-          <output id="rates-text" class="tabular">≈ -- C ≈ -- E</output>
+          <span id="rates-text" class="tabular">1 D ≈ -- C ≈ -- E</span>
         </div>
         <span class="sync-status" title="显示行情所属小时，非下载时间">
           <i id="sync-dot" class="status-dot"></i>
@@ -259,6 +257,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script src="./engine.js?v=auto-unit-1"></script>
   <script src="./currencies.js"></script>
-  <script src="./app.js?v=auto-unit-1"></script>
+  <script src="./app.js?v=auto-unit-2"></script>
 </body>
 </html>
