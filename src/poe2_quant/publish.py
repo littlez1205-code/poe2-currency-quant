@@ -46,6 +46,14 @@ def validate(snapshot, now):
     return hour
 
 
+def publication_source(event):
+    if event == "workflow_dispatch":
+        if os.getenv("MARKET_BACKUP") == "true" or os.getenv("GITHUB_ACTOR") == "github-actions[bot]":
+            return "backup"
+        return "manual"
+    return event
+
+
 def publish(export, out_dir=Path("site"), clock=time.time, sleep=time.sleep):
     data = out_dir / "data"
     for attempt in range(1, 4):
@@ -56,8 +64,9 @@ def publish(export, out_dir=Path("site"), clock=time.time, sleep=time.sleep):
             hour = validate(snapshot, now)
             if json.loads((data / "version.json").read_text()) != snapshot["generated_at"]:
                 raise ValueError("Snapshot version mismatch")
+            event = os.getenv("GITHUB_EVENT_NAME", "local")
             status = dict(hour=hour, generated_at=snapshot["generated_at"],
-                          trigger=os.getenv("GITHUB_EVENT_NAME", "local"),
+                          trigger=event, source=publication_source(event),
                           run_id=os.getenv("GITHUB_RUN_ID"), attempt=attempt)
             snapshot["publication"] = status
             (data / "market_snapshot.json").write_text(

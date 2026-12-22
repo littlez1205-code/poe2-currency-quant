@@ -59,7 +59,7 @@ def run(folder):
         snap["publication"] = dict(generated_at=now, trigger="schedule")
         page.clock.fast_forward(31000)
         expect(page.locator("#rates-text")).to_contain_text("310 E")
-        assert "定时更新" in page.locator("#sync-text").get_attribute("title")
+        assert "定时自动更新" in page.locator("#sync-text").get_attribute("title")
         expect(order).to_have_text(original)
         assert calls.count("snapshot") == 2 and calls.count("version") >= 2, calls
         snap["generated_at"] += 1

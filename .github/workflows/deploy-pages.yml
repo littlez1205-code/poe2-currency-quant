@@ -5,6 +5,11 @@ on:
     branches: ["main"]
   workflow_call:
   workflow_dispatch:
+    inputs:
+      backup:
+        description: "由备用自动任务触发"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,6 +50,8 @@ jobs:
           python -m tests.browser_refresh
 
       - name: Sync GGG hourly snapshots & export static bundle
+        env:
+          MARKET_BACKUP: ${{ github.event.inputs.backup }}
         run: python -m poe2_quant.publish
 
       - name: Upload Pages artifact

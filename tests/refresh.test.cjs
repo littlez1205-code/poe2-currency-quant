@@ -57,6 +57,17 @@ test("tooltip distinguishes backend from browser check",()=>{
   ctx.state.snapshot.publication={generated_at:9900,trigger:"schedule"};
   ctx.state.lastCheck="03:04:05";
   ctx.renderSync(ctx.state.snapshot);
-  assert.match(nodes["sync-text"].title,/定时更新/);
+  assert.match(nodes["sync-text"].title,/定时自动更新/);
   assert.match(nodes["sync-text"].title,/03:04:05/);
 });
+for (const [source,label] of Object.entries({
+  schedule:"🟢 定时自动更新", backup:"🟢 备用自动更新",
+  push:"🔵 代码发布更新", manual:"🟡 人工手动更新"
+})) {
+  test("publication source: "+source,()=>{
+    const {ctx,nodes}=setup();
+    ctx.state.snapshot.publication={generated_at:9900,trigger:"workflow_dispatch",source};
+    ctx.renderSync(ctx.state.snapshot);
+    assert.ok(nodes["sync-text"].title.includes(label));
+  });
+}

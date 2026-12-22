@@ -229,9 +229,13 @@
     $("sync-text").textContent = checking ? "正在检查行情…" :
       (failed ? "刷新失败 · " : "") + (failed && level === "fresh" ? "上次行情" : label) + stamp;
     const published = state.snapshot?.publication;
-    const sources = {schedule: "定时更新", push: "代码发布", workflow_dispatch: "手动触发"};
+    const sources = {
+      schedule: "🟢 定时自动更新", backup: "🟢 备用自动更新",
+      push: "🔵 代码发布更新", manual: "🟡 人工手动更新",
+      workflow_dispatch: "旧版触发记录（来源未区分）",
+    };
     const source = published ? "后台生成 " + fmtTime(published.generated_at) +
-      " · " + (sources[published.trigger] || "其他") + "\n" : "";
+      " · " + (sources[published.source || published.trigger] || "其他") + "\n" : "";
     $("sync-text").title = source + (state.lastCheck ? "页面检查 " + state.lastCheck : "页面尚未检查成功");
   }
 

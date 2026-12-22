@@ -60,7 +60,7 @@ python3 scripts/export_currency_labels.py /tmp/poe2-trade-static.json /tmp/poe2-
 ## 更新验证
 
 - [定时检查记录](https://github.com/littlez1205-code/poe2-currency-quant/actions/workflows/market-clock.yml?query=event%3Aschedule) 只列出 GitHub 定时触发。状态已最新时跳过发布，检查仍会留有记录。
-- [最近发布信息](https://littlez1205-code.github.io/poe2-currency-quant/data/status.json) 的 trigger 记录最近一次生成行情的来源。schedule 表示定时任务，push 表示代码更新，workflow_dispatch 表示手动触发。页面右上角行情时间的悬停提示分开显示后台生成和浏览器检查时间。
+- [最近发布信息](https://littlez1205-code.github.io/poe2-currency-quant/data/status.json) 的 trigger 保留 GitHub 原始事件。source 区分 schedule 定时、backup 备用、push 代码发布和 manual 人工更新。仓库机器人调用自动归为备用。外部定时脚本使用个人账号时请调用 `gh workflow run market-clock.yml -R littlez1205-code/poe2-currency-quant -f backup=true`，否则与人工点击无法区分。页面右上角行情时间的悬停提示分开显示后台生成和浏览器检查时间。
 - 只有通过检查、测试和数据验证的版本才会部署。失败时保留现有站点。浏览器在前台每 30 秒检查版本，收到更新后重新计算，保留本地账本。
 - 在安装 Python 3.12、Chrome 和 Node 22 的环境中，先安装依赖 `pip install -e . pytest playwright`，然后依次运行 `python -m pytest -q`、`node tests/market_freshness.cjs`、`node --test tests/refresh.test.cjs` 和 `python -m tests.browser_refresh`。
 
