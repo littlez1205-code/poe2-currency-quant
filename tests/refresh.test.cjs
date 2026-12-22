@@ -71,3 +71,26 @@ for (const [source,label] of Object.entries({
     assert.ok(nodes["sync-text"].title.includes(label));
   });
 }
+
+test("all currency icons use client artwork, with at most one official fallback",()=>{
+  const ctx={window:{},setTimeout:fn=>fn()};
+  vm.runInNewContext(fs.readFileSync("src/poe2_quant/static/currencies.js","utf8"),ctx);
+  vm.runInNewContext(src.replace("  init();","  Object.assign(globalThis,{currencyIcon,retryCurrencyIcon});"),ctx);
+  for (const [id, item] of Object.entries(ctx.window.POE2Currencies.items)) {
+    const html=ctx.currencyIcon(id);
+    assert.ok(html.includes('src="https://cdn.poe2db.tw/image/'+item.art+'"'),id);
+    const fallback=html.match(/data-fallback="([^"]+)"/)?.[1];
+    assert.equal(fallback,item.icon ? "https://web.poecdn.com"+item.icon : undefined);
+    const target={isConnected:true,src:"primary",dataset:{fallback},classList:{contains:()=>true},remove(){this.removed=true;}};
+    ctx.retryCurrencyIcon({target});
+    assert.equal(target.src,"primary");
+    assert.equal(target.dataset.retried,"1");
+    ctx.retryCurrencyIcon({target});
+    if (fallback) {
+      assert.equal(target.src,fallback);
+      assert.ok(!target.removed);
+      ctx.retryCurrencyIcon({target});
+    }
+    assert.ok(target.removed);
+  }
+});

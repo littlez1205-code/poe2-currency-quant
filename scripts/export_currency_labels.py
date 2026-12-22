@@ -57,8 +57,7 @@ def main():
         items[key] = {"tc": item["name_tc"], "en": name}
         if len(paths) == 1:
             items[key]["icon"] = next(iter(paths))
-        else:
-            items[key]["art"] = quote(art[:-4]) + ".webp"
+        items[key]["art"] = quote(art[:-4]) + ".webp"
     core = {k[0].upper(): v for k, v in metadata["base_currencies"].items()}
     if not all(items[key].get("icon") for key in core.values()):
         raise ValueError("Missing core currency images")

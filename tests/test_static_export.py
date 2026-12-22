@@ -123,7 +123,7 @@ def test_currency_catalog_matches_game_names_and_core_icons(tmp_path: Path):
     metadata = json.loads(source.read_text(encoding="utf-8"))
     for key, item in metadata["items"].items():
         entry = catalog["items"][key]
-        assert entry.get("icon", "").startswith("/gen/image/") or (
+        assert (
             entry["art"].startswith("Art/2DItems/") and entry["art"].endswith(".webp")
         )
         assert (entry["tc"], entry["en"]) == (item["name_tc"], item["name_en"])

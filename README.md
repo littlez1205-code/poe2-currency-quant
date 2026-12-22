@@ -47,7 +47,7 @@ node --check src/poe2_quant/static/app.js
 
 ## 国际服通货名称与图标
 
-页面使用游戏数据中的繁体中文和英文原名。按物品 ID 关联同版客户端的 BaseItemTypes 和 ItemVisualIdentity，以 DDSFile 为准。GGG 交易目录中的英文名和图像路径均匹配时使用官方链接，否则通过 PoE2DB CDN 加载对应的 WebP。图片加载失败时保留文字。更新解包数据后，确保旁边有 poe2-ai-qa 主分支的 public/js/t2s.js，再在仓库根目录重新生成两种部署方式共用的目录。
+页面使用游戏数据中的繁体中文和英文原名。按物品 ID 关联同版客户端的 BaseItemTypes 和 ItemVisualIdentity，以 DDSFile 为准。所有图标优先通过 PoE2DB CDN 加载对应的 WebP。若请求失败且 GGG 交易目录中的英文名和图像路径均匹配，则自动切换到官方链接一次。全部失败时保留文字。更新解包数据后，确保旁边有 poe2-ai-qa 主分支的 public/js/t2s.js，再在仓库根目录重新生成两种部署方式共用的目录。
 
 ```bash
 curl -fsSL https://www.pathofexile.com/api/trade2/data/static -o /tmp/poe2-trade-static.json

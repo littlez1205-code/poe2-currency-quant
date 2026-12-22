@@ -879,8 +879,31 @@
 
   function currencyIcon(id) {
     const { icon, art } = catalog.items[id] || {};
-    const path = icon ? "https://web.poecdn.com" + icon : art ? "https://cdn.poe2db.tw/image/" + art : "";
-    return path ? `<img class="currency-icon" alt="" referrerpolicy="no-referrer" src="${esc(path)}">` : "";
+    const primary = art && "https://cdn.poe2db.tw/image/" + art;
+    const official = icon && "https://web.poecdn.com" + icon;
+    if (!primary && !official) return "";
+    const backup = primary && official ? ` data-fallback="${esc(official)}"` : "";
+    return `<img class="currency-icon" alt="" referrerpolicy="no-referrer"${backup} src="${esc(primary || official)}">`;
+  }
+
+  function retryCurrencyIcon(event) {
+    const img = event.target;
+    if (!img.classList?.contains("currency-icon")) return;
+    // Retry transient CDN failures once, including items without a GGG URL.
+    if (!img.dataset.retried) {
+      img.dataset.retried = "1";
+      setTimeout(() => {
+        if (img.isConnected && !img.naturalWidth) img.src = img.src;
+      }, 1200);
+      return;
+    }
+    const fallback = img.dataset.fallback;
+    if (fallback) {
+      delete img.dataset.fallback;
+      img.src = fallback;
+    } else {
+      img.remove();
+    }
   }
 
   function currencyLabel(id, fallback) {
@@ -1014,9 +1037,7 @@
   }
 
   async function init() {
-    document.addEventListener("error", event => {
-      if (event.target.classList?.contains("currency-icon")) event.target.remove();
-    }, true);
+    document.addEventListener("error", retryCurrencyIcon, true);
     document.querySelectorAll(".orb-badge").forEach(badge => {
       const id = catalog.core[badge.textContent.trim()];
       badge.title = currencyName(id);
