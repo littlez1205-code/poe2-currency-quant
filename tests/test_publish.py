@@ -57,7 +57,6 @@ def write(out, data):
 @pytest.mark.parametrize("event", ["schedule", "push", "workflow_dispatch"])
 def test_retry_then_publish(tmp_path, monkeypatch, event):
     monkeypatch.setenv("GITHUB_ACTOR", "user")
-    monkeypatch.delenv("MARKET_BACKUP", raising=False)
     monkeypatch.setenv("GITHUB_EVENT_NAME", event)
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     attempts = iter([RuntimeError("offline"), snapshot(3600), snapshot()])
@@ -105,14 +104,12 @@ def test_workflow_decision(tmp_path, monkeypatch, body, expected):
     assert out.read_text().strip() == "due=" + expected
 
 
-@pytest.mark.parametrize("actor,flag,expected", [
-    ("github-actions[bot]", "false", "backup"),
-    ("user", "true", "backup"),
-    ("user", "false", "manual"),
+@pytest.mark.parametrize("actor,expected", [
+    ("github-actions[bot]", "backup"),
+    ("user", "manual"),
 ])
-def test_dispatch_source(monkeypatch, actor, flag, expected):
+def test_dispatch_source(monkeypatch, actor, expected):
     monkeypatch.setenv("GITHUB_ACTOR", actor)
-    monkeypatch.setenv("MARKET_BACKUP", flag)
     assert publish.publication_source("workflow_dispatch") == expected
     assert publish.publication_source("schedule") == "schedule"
     assert publish.publication_source("push") == "push"

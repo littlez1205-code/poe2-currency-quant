@@ -48,7 +48,7 @@ def validate(snapshot, now):
 
 def publication_source(event):
     if event == "workflow_dispatch":
-        if os.getenv("MARKET_BACKUP") == "true" or os.getenv("GITHUB_ACTOR") == "github-actions[bot]":
+        if os.getenv("GITHUB_ACTOR") == "github-actions[bot]":
             return "backup"
         return "manual"
     return event
