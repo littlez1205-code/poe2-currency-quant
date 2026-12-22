@@ -55,7 +55,7 @@ def test_rate_limit_stops_after_three_attempts(cdn):
 def test_unsealed_hour_retried_then_cached(cdn, tmp_path):
     get, _ = cdn
     get.return_value.status_code = 404
-    args = dict(hours=1, db_path=tmp_path/"test.sqlite3", now_ts=4000)
+    args = dict(hours=1, db_path=tmp_path/"test.sqlite3", now_ts=7600)
     assert collector.sync_hours(**args)["skipped_unsealed"] == 1
     get.return_value.status_code = 200
     get.return_value.json.return_value = {"next_change_id": 3600, "markets": []}
@@ -66,6 +66,6 @@ def test_unsealed_hour_retried_then_cached(cdn, tmp_path):
     assert get.call_count == 3
 
 
-@pytest.mark.parametrize("now,expected", [(3899, 0), (3900, 3600), (3901, 3600)])
-def test_publication_buffer(now, expected):
+@pytest.mark.parametrize("now,expected", [(7199, 0), (7200, 3600), (7501, 3600), (10799, 3600)])
+def test_last_completed_hour(now, expected):
     assert collector.latest_closed_hour(now) == expected

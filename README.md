@@ -63,3 +63,11 @@ python3 scripts/export_currency_labels.py /tmp/poe2-trade-static.json /tmp/poe2-
 - [最近发布信息](https://littlez1205-code.github.io/poe2-currency-quant/data/status.json) 的 trigger 记录最近一次生成行情的来源。schedule 表示定时任务，push 表示代码更新，workflow_dispatch 表示手动触发。页面右上角行情时间的悬停提示分开显示后台生成和浏览器检查时间。
 - 只有通过检查、测试和数据验证的版本才会部署。失败时保留现有站点。浏览器在前台每 30 秒检查版本，收到更新后重新计算，保留本地账本。
 - 在安装 Python 3.12、Chrome 和 Node 22 的环境中，先安装依赖 `pip install -e . pytest playwright`，然后依次运行 `python -m pytest -q`、`node tests/market_freshness.cjs`、`node --test tests/refresh.test.cjs` 和 `python -m tests.browser_refresh`。
+
+### 行情备用触发
+
+本仓库的 `market-watchdog.yml` 使用独立的 GitHub 环境 `market-delay`，等待规则设为 10 分钟，无人工审批。每次等待结束后先通过 workflow_dispatch 排队下一次检查，再核对线上 status.json。仅当数据落后且没有发布正在运行时补触发 market-clock。主定时任务仍保留。采集窗口为最近 72 个完整小时，未封账数据不入库。
+
+- 同一时间只运行一条备用链。每小时第 37 分钟的 cron 或手动运行可恢复中断的链。若等待不足 9 分钟会停止续排，防止误删环境导致高频运行。
+- 关闭备用链可在 Actions 中禁用 Market freshness watchdog 并取消剩余等待任务。环境配置保存在 GitHub 仓库设置中，复制仓库时不会随 Git 自动迁移。
+- 检查间隔还受 GitHub 队列、Pages 发布及 GGG 封账时间影响。备用任务使用仓库内置令牌，仅需 contents: read 与 actions: write。无需本机常驻服务。

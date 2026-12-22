@@ -1,0 +1,53 @@
+name: Market freshness watchdog
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/market-watchdog.yml']
+  workflow_dispatch:
+  schedule:
+    # Recover a stopped chain. Normal ticks do not depend on cron.
+    - cron: '37 * * * *'
+
+concurrency:
+  group: market-watchdog
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  tick:
+    if: github.ref == 'refs/heads/main' && github.repository == 'littlez1205-code/poe2-currency-quant'
+    environment: market-delay
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify server-side delay and queue one successor
+        shell: bash
+        run: |
+          set -euo pipefail
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          # Never loop rapidly if the environment is deleted or its rule is removed.
+          if (( $(date +%s) - $(date -d "$created" +%s) < 540 )); then
+            echo "::error::Restore the 10-minute market-delay environment timer"
+            exit 1
+          fi
+          gh workflow run market-watchdog.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify deployed hour
+        id: check
+        run: python src/poe2_quant/publish.py --check
+      - name: Request missing publication unless already running
+        if: steps.check.outputs.due == 'true'
+        run: |
+          active=$(gh run list -R "$GITHUB_REPOSITORY" --branch main --limit 30 --json status,workflowName \
+            --jq '[.[] | select(.status != "completed" and (.workflowName == "Market update clock" or .workflowName == "Build & Deploy GitHub Pages"))] | length')
+          if [[ "$active" == 0 ]]; then
+            gh workflow run market-clock.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi

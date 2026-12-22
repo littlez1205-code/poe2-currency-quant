@@ -13,12 +13,11 @@ from . import storage
 
 CDN_BASE = "https://web.poecdn.com/api/currency-exchange/poe2"
 USER_AGENT = "poe2-currency-quant/0.1 (local-workbench)"
-PUBLICATION_BUFFER_SECONDS = 300
 
 
 def latest_closed_hour(now_ts: float | None = None) -> int:
     ts = int(now_ts if now_ts is not None else time.time())
-    return ((ts - PUBLICATION_BUFFER_SECONDS) // 3600) * 3600
+    return (ts // 3600 - 1) * 3600
 
 
 def fetch_hour_digest(hour_ts: int, timeout: float = 20.0, max_retries: int = 3) -> dict[str, Any]:
