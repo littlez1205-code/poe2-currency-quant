@@ -613,7 +613,7 @@
           ${cell(1,gain(q.pnl/qty))}
           ${cell(2,`<button class="compare" aria-expanded="${open}" aria-label="调整数量 ${qty}">${fmtInt(qty)} 个</button>`)}
           ${cell(3,price(r.pay_qty/qty,r.pay_symbol))}
-          ${cell(4,`<button class="compare" aria-expanded="${open}" title="比较 D / C / E 卖价">${price(q.price,q.symbol)} <span>⌄</span></button>`)}
+          ${cell(4,`<button class="compare" aria-expanded="${open}" title="比较 D / C / E 卖价">${price(q.price,q.symbol)} <span class="compare-arrow" aria-hidden="true">⌄</span></button>`)}
           ${cell(5,`<button class="compare" aria-expanded="${open}" title="查看利润区间">${gain(q.pnl)}</button>`)}
           <button class="btn btn-gold btn-sm" data-place-idx="${idx}" ${reason?"disabled":""}>${reason||"已挂买单"}</button>
           <div class="breakdown">

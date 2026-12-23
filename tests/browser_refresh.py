@@ -53,6 +53,13 @@ def run(folder):
         expect(page.locator("#recs-list")).to_contain_text("余额为零")
         page.click("[data-pay=E]")
         page.click("[data-sort='2']")
+        first = page.locator("article.idea").first
+        arrow = first.locator(".compare-arrow")
+        gain = first.locator(".compare .pnl-pos")
+        for expanded in (True, False):
+            gain.click()
+            expect(gain).to_have_css("transform", "none")
+            expect(arrow).to_have_css("transform", "matrix(-1, 0, 0, -1, 0, 0)" if expanded else "none")
         page.locator(".idea .compare").first.click(timeout=5000)
         expect(page.locator(".expanded .market-table button")).to_have_count(3)
         page.fill(".expanded .lot-form input", "2")

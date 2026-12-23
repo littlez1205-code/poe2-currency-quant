@@ -641,8 +641,8 @@ button.market-line:enabled:hover { border-color:var(--text-soft); }
 .idea .metric:nth-child(2), .idea .metric:nth-child(3) { font-size:18px; font-weight:650; }
 .metric small { display:none; }
 .compare { padding:4px 0; border:none; background:none; font:inherit; color:var(--gold-bright); cursor:pointer; }
-.compare span { display:inline-block; }
-.compare[aria-expanded=true] span { transform:rotate(180deg); }
+.compare .compare-arrow { display:inline-block; }
+.compare[aria-expanded=true] .compare-arrow { transform:rotate(180deg); }
 .idea .btn-gold { background:var(--gold-bg); color:var(--gold-bright); border:1px solid var(--gold-border); }
 .idea .btn-gold:hover:not(:disabled) { color:var(--inset); }
 .idea.expanded { background:#19212b; }
