@@ -151,9 +151,9 @@ def test_full_round_lifecycle_with_leg2_cancel_rollback_and_stale_alerts(tmp_pat
     assert st["active_round"] is not None
     assert st["summary"]["avail_wallet"] == {"d": 0, "c": 0, "e": 300}
     assert len(st["recommendations"]) >= 1
-    assert len(st["recommendations"]) <= 5
+    assert len({(r["pay_currency_key"], r["item_id"]) for r in st["recommendations"]}) == len(st["recommendations"])
     rec = st["recommendations"][0]
-    # Sub-1E dust item must never be recommended
+    # This fixture has insufficient volume for a profitable dust trade.
     assert all(r["item_id"] != "dust_item" for r in st["recommendations"])
 
     # 2. Place leg-1 buy order -> wallet deducts pay_qty
@@ -401,7 +401,7 @@ def test_round_api_works_without_league_param_and_hits_cache(tmp_path: Path, mon
     assert t_place < 50.0, f"POST /api/round/order/place too slow: {t_place:.1f}ms"
 
 
-def test_large_wallet_caps_single_order_size_and_diversifies_currencies(tmp_path: Path, monkeypatch):
+def test_large_wallet_uses_dynamic_size_without_gold_cap(tmp_path: Path, monkeypatch):
     # Exercise order mechanics with the small synthetic market.
     monkeypatch.setattr("poe2_quant.advisor.MIN_PROFIT_E", 1)
     db_path = tmp_path / "large.sqlite3"
@@ -421,17 +421,17 @@ def test_large_wallet_caps_single_order_size_and_diversifies_currencies(tmp_path
     cat = _make_catalog()
     cat._items["good_div_item"] = cat._build_meta(
         "good_div_item",
-        {"item_id": "good_div_item", "name_en": "Div Core", "name_sc": "神圣核心", "name_tc": "神聖核心", "category_id": "Currency", "gold_fee": 400, "fee_known": True},
+        {"item_id": "good_div_item", "name_en": "Div Core", "name_sc": "神圣核心", "name_tc": "神聖核心", "category_id": "Currency", "gold_fee": 400000, "fee_known": True},
     )
     bars = storage.load_league_bars(conn, "TestLeague")
     conn.close()
 
-    # Large wallet (888 D, 100 C, 2000 E) should NOT dump 350 D into a single order
+    # High fees must not suppress a profitable trade.
     recs = recommend_for_round(bars, hours, cat, {"divine": 888, "chaos": 100, "exalted": 2000}, [], max_items=5)
     assert recs
     for r in recs:
-        assert r["entry_cost_e"] <= 6500.0
-        assert r["gold_max"] <= 120000 or r["recv_qty_min"] == 1
+        assert r["pay_qty"] <= {"divine":355, "chaos":40, "exalted":800}[r["pay_currency_key"]]
+    assert any(r["entry_cost_e"] > 6500 and r["gold_max"] > 120000 for r in recs)
     used_keys = {r["pay_currency_key"] for r in recs}
     assert {"divine", "exalted"}.issubset(used_keys)
 
@@ -487,10 +487,10 @@ def test_cancel_cooldown_slots_full_and_clear_history(tmp_path: Path, monkeypatc
     assert code == 200
     assert all(r["item_id"] != rec["item_id"] for r in st_after_cancel["recommendations"])
 
-    # Fill 5 active orders -> slots_full pauses new recommendations
+    # At capacity ideas remain visible after cooldown expires.
     conn = storage.connect(db_path)
     rid = st_after_cancel["active_round"]["id"]
-    for i in range(5):
+    for i in range(10):
         storage.insert_order(
             conn,
             {
@@ -508,10 +508,12 @@ def test_cancel_cooldown_slots_full_and_clear_history(tmp_path: Path, monkeypatc
             },
         )
     conn.close()
-    code, st_full = dispatch_api("GET", "/api/round/current", {}, None, db_path, cat, now_ts=t0 + 210)
+    code, st_full = dispatch_api("GET", "/api/round/current", {}, None, db_path, cat, now_ts=t0 + 3600)
     assert code == 200
-    assert st_full["recommendations"] == []
-    assert st_full["rec_empty_reason"] == "slots_full"
+    assert st_full["recommendations"]
+    assert len(st_full["active_orders"]) == 10
+    code, error = dispatch_api("POST", "/api/round/order/place", {}, rec, db_path, cat, now_ts=t0+3601)
+    assert code == 409
 
     # Clear history removes ended round #1 while leaving active round #2 untouched
     code, st_cleared = dispatch_api("POST", "/api/round/history/clear", {}, {}, db_path, cat, now_ts=t0 + 220)

@@ -661,3 +661,24 @@ button.market-line:enabled:hover { border-color:var(--text-soft); }
   .idea { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .idea .btn { align-self:end; }
 }
+
+.wallet-row { gap: 6px; }
+.wallet-pill {
+  background: var(--inset); border: 1px solid var(--border); color: var(--text);
+  padding: 8px 10px; border-radius: 8px; cursor: pointer; gap: 5px;
+}
+.wallet-pill[aria-pressed=true] { border-color: var(--gold-bright); background: var(--gold-bg); }
+.wallet-pill[aria-pressed=true] strong { color: var(--gold-bright); }
+.wallet-pill strong { font-size: 16px; }
+.sort-col { cursor:pointer; color:inherit; background:none; text-align:inherit; border:0; padding:0; font:inherit; }
+.sort-col:first-child { text-align:left; }
+.sort-col:hover { color:var(--gold-bright); }
+.more-ideas { width:100%; padding:16px; }
+.lot-form { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.lot-form input { width: 7em; padding: 6px; border:1px solid var(--border); border-radius:6px; color:var(--text); background:var(--inset); }
+.idea .compare { max-width:100%; overflow-wrap:anywhere; }
+@media(max-width:600px) {
+  .wallet-pill { flex:1; justify-content:center; padding:7px 4px; }
+  .wallet-pill .currency-icon { width:16px; height:16px; }
+  .wallet-pill strong { font-size:14px; }
+}

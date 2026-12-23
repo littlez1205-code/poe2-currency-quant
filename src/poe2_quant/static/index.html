@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>POE2 被动交易助手</title>
-  <link rel="stylesheet" href="./styles.css?v=sync5" />
+  <link rel="stylesheet" href="./styles.css?v=lots1" />
 </head>
 <body>
   <header class="topbar">
@@ -80,7 +80,7 @@
     <section id="round-cockpit" class="surface cockpit hidden">
       <div class="cockpit-zone cockpit-wallet">
         <div class="zone-head">
-          <span class="label-xs">可用余额</span>
+          <span class="label-xs">支付通货 · 可用余额</span>
           <button id="btn-edit-wallet" class="link-action" type="button">调整余额</button>
         </div>
         <div id="rb-avail" class="wallet-row"></div>
@@ -133,10 +133,10 @@
     <section id="recs-panel" class="block hidden">
       <div class="block-head">
         <div class="block-title-row">
-          <h2>交易推荐</h2>
+          <h2 id="rec-title">交易推荐</h2>
           <span id="recs-count" class="count-pill hidden">0</span>
         </div>
-        <p class="block-sub">点击卖出单价，比较 D / C / E</p>
+        <p class="block-sub">点击数量调整 · 点击卖价比价</p>
       </div>
       <div id="recs-list" class="card-grid"></div>
     </section>
@@ -249,8 +249,8 @@
     </form>
   </dialog>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="./engine.js?v=sync5"></script>
+  <script src="./engine.js?v=lots1"></script>
   <script src="./currencies.js?v=icons2"></script>
-  <script src="./app.js?v=icons2"></script>
+  <script src="./app.js?v=lots1"></script>
 </body>
 </html>

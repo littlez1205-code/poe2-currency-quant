@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import collector, storage
 from .advisor import (
+    MAX_ACTIVE_ORDERS,
     compute_gold_metrics,
     diagnose_and_refresh_orders,
     evaluate_round_recommendations,
@@ -193,7 +194,7 @@ def _build_round_current_payload(
             avail_wallet=avail_wallet,
             active_orders=active_orders,
             rates_info=rates_info,
-            max_items=5,
+            max_items=None,
             window=12,
             snapshot=snap,
             closed_orders=closed_orders,
@@ -220,8 +221,9 @@ def _build_round_current_payload(
         "range": rng,
         "rates_e": rates_info["by_key"],
         "core_ids": rates_info["ids"],
+        "items": {cid: catalog.get(cid).to_dict() for cid in ({r["item_id"] for r in recs} | set(rates_info["ids"].values()))},
         "bands_12": {
-            f"{item}|{key}": {k: band[k] for k in ("sell_lo", "active_ratio", "bid_support_ratio", "trend_pct", "hourly_rate_x")}
+            f"{item}|{key}": {k: band[k] for k in ("sell_lo", "sell_hi", "active_ratio", "bid_support_ratio", "trend_pct", "hourly_rate_x")}
             for item in ({r["item_id"] for r in recs} | {o["pay_currency_id"] for o in active_orders if o["status"] == "holding"})
             for key, cid in rates_info["ids"].items()
             if (band := snap["bands_12"].get((item, cid)))
@@ -313,11 +315,15 @@ def dispatch_api(
     if method == "POST" and path == "/api/round/order/place":
         conn = storage.connect(db_path)
         try:
+            conn.execute("BEGIN IMMEDIATE")
             league = str(payload_body.get("league") or "").strip() or _default_league(conn)
             active = storage.get_active_round(conn, league)
             if not active:
                 return 404, {"error": "请先输入仓位开启本轮交易。"}
 
+            orders = storage.list_round_orders(conn, active["id"])
+            if sum(o["status"] in ("placed", "holding") for o in orders) >= MAX_ACTIVE_ORDERS:
+                return 409, {"error": "在途订单已满 10 笔"}
             pay_id = str(payload_body.get("pay_currency_id") or "")
             recv_id = str(payload_body.get("recv_currency_id") or "")
             pay_qty = _safe_int(payload_body.get("pay_qty"), 0)

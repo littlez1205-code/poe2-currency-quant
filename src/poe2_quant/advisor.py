@@ -424,10 +424,7 @@ def _budget_for_currency(avail_wallet: dict[str, int], key: str) -> int:
     return max(0, int(avail_wallet.get(key, 0)))
 
 
-SINGLE_ORDER_SOFT_CAP_E = 6000.0
-SINGLE_ORDER_GOLD_SOFT_CAP = 120000
-MAX_ACTIVE_ORDERS = 5
-MAX_PENDING_ACTIONS = 3
+MAX_ACTIVE_ORDERS = 10
 ORDER_CANCEL_COOLDOWN_SECONDS = 2700  # 45 minutes
 
 
@@ -441,26 +438,13 @@ def evaluate_round_recommendations(
     avail_wallet: dict[str, int],
     active_orders: list[dict[str, Any]],
     rates_info: dict[str, Any] | None = None,
-    max_items: int = 5,
+    max_items: int | None = None,
     window: int = 12,
     snapshot: dict[str, Any] | None = None,
     closed_orders: list[dict[str, Any]] | None = None,
     now_ts: int | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Evaluate 0..max_items recommendations aware of open orders, pending actions, and cancel cooldowns."""
-    open_count = sum(1 for o in active_orders if o.get("status") in ("placed", "holding"))
-    if open_count >= MAX_ACTIVE_ORDERS:
-        return [], "slots_full"
-
-    pending_actions = sum(
-        1
-        for o in active_orders
-        if o.get("status") == "holding" or o.get("advice_code") in ("cancel_stale", "cancel_drifted")
-    )
-    if pending_actions >= MAX_PENDING_ACTIONS:
-        return [], "action_pending"
-
-    remaining_slots = max(1, min(int(max_items), MAX_ACTIVE_ORDERS - open_count))
+    """Keep ideas browsable independently of available order slots."""
     recs = recommend_for_round(
         bars=bars,
         all_hours=all_hours,
@@ -468,7 +452,7 @@ def evaluate_round_recommendations(
         avail_wallet=avail_wallet,
         active_orders=active_orders,
         rates_info=rates_info,
-        max_items=remaining_slots,
+        max_items=max_items,
         window=window,
         snapshot=snapshot,
         closed_orders=closed_orders,
@@ -477,29 +461,19 @@ def evaluate_round_recommendations(
     return recs, ("none" if recs else "no_opportunity")
 
 
-def _choose_pay_qty(
-    avail: int,
-    unit_price_in_q: float,
-    hourly_rate_x: float,
-    base_e: float = 1.0,
-) -> int:
-    """Pick a safe integer amount of base currency to deploy without over-concentrating or crowding."""
-    if avail < 1 or unit_price_in_q <= 0:
-        return 0
-    # Use up to 40% of wallet per order so the user can place multiple suggestions,
-    # relaxing to 100% when wallet holds very few units (e.g., 1-2 Divine).
-    wallet_cap = avail if avail <= 3 else max(1, int(math.floor(avail * 0.40)))
-    vol_cap_q = max(1, int(math.floor(hourly_rate_x * 0.12 * unit_price_in_q)))
-    # Soft cap per single passive order (~6,000 E) so huge stashes don't get 350 D mega-orders.
-    e_cap_q = max(1, int(math.floor(SINGLE_ORDER_SOFT_CAP_E / max(1e-9, base_e))))
-    pay_qty = min(wallet_cap, vol_cap_q, e_cap_q)
-    # Require enough pay_qty to receive at least 1 unit at conservative buy_hi.
-    if pay_qty < unit_price_in_q:
-        if avail >= unit_price_in_q and unit_price_in_q <= vol_cap_q:
-            pay_qty = int(math.ceil(unit_price_in_q))
-        else:
-            return 0
-    return max(0, min(avail, pay_qty))
+def _lot_sizes(avail, price, hourly):
+    """Sample whole lots within both the wallet and market depth limits."""
+    if price <= 0 or hourly <= 0:
+        return
+    budget = math.floor(avail * .4)
+    maximum = min(max(1, math.floor(hourly * .12)), math.floor(budget / price))
+    sizes = dict.fromkeys(math.floor(maximum * f) for f in (1, .125, .25, .5, .75))
+    # Also check the preceding whole payment boundary.
+    for qty in list(sizes):
+        sizes[math.floor((math.ceil(qty * price) - 1) / price)] = None
+    for qty in sizes:
+        if qty > 0 and math.ceil(qty * price) <= budget:
+            yield qty, maximum
 
 
 def recommend_for_round(
@@ -509,7 +483,7 @@ def recommend_for_round(
     avail_wallet: dict[str, int],
     active_orders: list[dict[str, Any]],
     rates_info: dict[str, Any] | None = None,
-    max_items: int = 5,
+    max_items: int | None = None,
     window: int = 12,
     snapshot: dict[str, Any] | None = None,
     closed_orders: list[dict[str, Any]] | None = None,
@@ -538,20 +512,15 @@ def recommend_for_round(
     dip_signals_24: list[dict[str, Any]] = snapshot["dip_signals_24"]
 
     ts_now = int(now_ts if now_ts is not None else time.time())
-    # Exclude items that already have an open/holding order in this round,
-    # and track active leg-1 exposure per currency key so recommendations favor idle currencies.
+    # Exclude items that already have an open/holding order in this round.
     busy_items: set[str] = set()
-    active_by_key: dict[str, int] = {k: 0 for k in CORE_KEYS}
     for o in active_orders:
         if o.get("status") in ("placed", "holding"):
             if o.get("recv_currency_id") not in core_id_set:
                 busy_items.add(o["recv_currency_id"])
             if o.get("pay_currency_id") not in core_id_set:
                 busy_items.add(o["pay_currency_id"])
-            if int(o.get("leg", 1)) == 1:
-                pk = catalog.base_key_for(o.get("pay_currency_id") or "")
-                if pk in active_by_key:
-                    active_by_key[pk] += 1
+
 
     # Cooldown: avoid re-recommending an item the user just cancelled within ORDER_CANCEL_COOLDOWN_SECONDS.
     if closed_orders:
@@ -587,109 +556,94 @@ def recommend_for_round(
                 continue
 
             item_price_e = band["p_ref"] * base_e
-            if item_price_e < 1.0:
-                continue
 
-            pay_qty = _choose_pay_qty(avail, band["buy_hi"], band["hourly_rate_x"], base_e=base_e)
-            if pay_qty < 1:
-                continue
-            recv_min = int(math.floor(pay_qty / band["buy_hi"]))
-            recv_max = int(math.floor(pay_qty / band["buy_lo"]))
-            if recv_min < 1:
-                continue
-            recv_max = max(recv_min, recv_max)
-            actual_pay_hi = int(math.ceil(recv_min * band["buy_hi"]))
-            if actual_pay_hi < pay_qty and actual_pay_hi >= 1:
-                pay_qty = actual_pay_hi
-                recv_max = max(recv_min, int(math.floor(pay_qty / band["buy_lo"])))
+            for recv_min, max_qty in _lot_sizes(avail, band["buy_hi"], band["hourly_rate_x"]):
+                pay_qty = math.ceil(recv_min * band["buy_hi"])
+                recv_max = max(recv_min, math.floor(pay_qty / band["buy_lo"]))
+                sell_recv_min = int(math.floor(recv_min * band["sell_lo"]))
+                sell_recv_max = int(math.floor(recv_max * band["sell_hi"]))
+                cost_e = pay_qty * base_e
+                profit_e_min = (sell_recv_min - pay_qty) * base_e
+                profit_e_max = (sell_recv_max - pay_qty) * base_e
+                mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
 
-            sell_recv_min = int(math.floor(recv_min * band["sell_lo"]))
-            sell_recv_max = int(math.floor(recv_max * band["sell_hi"]))
-            cost_e = pay_qty * base_e
-            profit_e_min = (sell_recv_min - pay_qty) * base_e
-            profit_e_max = (sell_recv_max - pay_qty) * base_e
-            mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
+                if not profit_e_min >= MIN_PROFIT_E:
+                    continue
 
-            if not profit_e_min >= MIN_PROFIT_E:
-                continue
+                # Gold across both legs (leg 1 buy target item, leg 2 sell back to base currency).
+                g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, item_price_e)
+                g2 = compute_gold_metrics(
+                    catalog,
+                    base_id,
+                    max(1, sell_recv_min),
+                    max(1, sell_recv_max),
+                    max(1.0, sell_recv_max * base_e),
+                    base_e,
+                )
+                gold_min = g1["gold_min"] + g2["gold_min"]
+                gold_max = g1["gold_max"] + g2["gold_max"]
+                gold_weight = round(0.55 * g1["gold_weight"] + 0.45 * g2["gold_weight"], 1)
+                gold_level = "省金" if gold_weight <= 36 else ("适中" if gold_weight <= 64 else "费金")
 
-            # Gold across both legs (leg 1 buy target item, leg 2 sell back to base currency).
-            g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, item_price_e)
-            g2 = compute_gold_metrics(
-                catalog,
-                base_id,
-                max(1, sell_recv_min),
-                max(1, sell_recv_max),
-                max(1.0, sell_recv_max * base_e),
-                base_e,
-            )
-            gold_min = g1["gold_min"] + g2["gold_min"]
-            gold_max = g1["gold_max"] + g2["gold_max"]
-            if gold_max > SINGLE_ORDER_GOLD_SOFT_CAP and recv_min > 1:
-                continue
-            gold_weight = round(0.55 * g1["gold_weight"] + 0.45 * g2["gold_weight"], 1)
-            gold_level = "省金" if gold_weight <= 36 else ("适中" if gold_weight <= 64 else "费金")
-
-            est_wait_min = round(
-                _clip(12.0, 240.0, 60.0 * (recv_max / max(0.2, 0.12 * band["hourly_rate_x"])) * 1.4),
-                0,
-            )
-            fill_prob = _clip(
-                0.35,
-                0.95,
-                (0.45 * band["active_ratio"] + 0.35 * band["two_sided_ratio"] + 0.20 * (1.0 - min(1.0, band["vwap_cv"] * 2.5))),
-            )
-            score = (
-                45.0 * math.log1p(max(0.0, mid_profit_e)) / math.log1p(120.0)
-                + 25.0 * fill_prob
-                + 20.0 * (1.0 - gold_weight / 100.0)
-                + 10.0 * math.exp(-est_wait_min / 90.0)
-            )
-            meta = catalog.get(item_id)
-            candidates.append(
-                {
-                    "id": f"flip:{base_key}:{item_id}",
-                    "strategy": "interval_flip",
-                    "strategy_label": "区间波段",
-                    "item_id": item_id,
-                    "item_name_sc": meta.name_sc,
-                    "item_name_en": meta.name_en,
-                    "category_sc": meta.category_sc,
-                    "pay_currency_id": base_id,
-                    "pay_currency_key": base_key,
-                    "pay_symbol": base_sym,
-                    "pay_qty": pay_qty,
-                    "recv_currency_id": item_id,
-                    "recv_name_sc": meta.name_sc,
-                    "recv_qty_min": recv_min,
-                    "recv_qty_max": recv_max,
-                    "buy_price_lo": round(band["buy_lo"], 4),
-                    "buy_price_hi": round(band["buy_hi"], 4),
-                    "buy_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(band['buy_lo'])}~{_fmt_rate(band['buy_hi'])} {base_sym}",
-                    "target_sell_currency_id": base_id,
-                    "target_sell_symbol": base_sym,
-                    "target_sell_price_lo": round(band["sell_lo"], 4),
-                    "target_sell_price_hi": round(band["sell_hi"], 4),
-                    "sell_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(band['sell_lo'])}~{_fmt_rate(band['sell_hi'])} {base_sym}",
-                    "sell_recv_min": sell_recv_min,
-                    "sell_recv_max": sell_recv_max,
-                    "entry_cost_e": round(cost_e, 1),
-                    "est_profit_e_min": round(profit_e_min, 1),
-                    "est_profit_e_max": round(profit_e_max, 1),
-                    "gold_min": gold_min,
-                    "gold_max": gold_max,
-                    "gold_weight": gold_weight,
-                    "gold_level": gold_level,
-                    "est_wait_minutes": est_wait_min,
-                    "active_ratio": round(band["active_ratio"], 2),
-                    "bid_support_ratio": round(band["bid_support_ratio"], 2),
-                    "fill_prob": round(fill_prob, 2),
-                    "trend_pct": round(band["trend_pct"], 1),
-                    "invalidation_text": f"挂单超过 {int(max(45, est_wait_min * 1.8))} 分钟未成，或市场均价跌破 {_fmt_rate(band['buy_lo'] * 0.88)} {base_sym}",
-                    "rationale_text": f"近 {band['window_hours']}h 连续活跃 {int(band['active_ratio']*100)}%，已过滤 1:1 极值毛刺；净化后区间 P20={_fmt_rate(band['p20'])} / P80={_fmt_rate(band['p80'])} {base_sym}。",
-                    "score": round(score, 2),
-                }
-            )
+                est_wait_min = round(
+                    _clip(12.0, 240.0, 60.0 * (recv_max / max(0.2, 0.12 * band["hourly_rate_x"])) * 1.4),
+                    0,
+                )
+                fill_prob = _clip(
+                    0.35,
+                    0.95,
+                    (0.45 * band["active_ratio"] + 0.35 * band["two_sided_ratio"] + 0.20 * (1.0 - min(1.0, band["vwap_cv"] * 2.5))),
+                )
+                score = (
+                    45.0 * math.log1p(max(0.0, mid_profit_e)) / math.log1p(120.0)
+                    + 25.0 * fill_prob
+                    + 10.0 * math.exp(-est_wait_min / 90.0)
+                )
+                meta = catalog.get(item_id)
+                candidates.append(
+                    {
+                        "id": f"flip:{base_key}:{item_id}",
+                        "strategy": "interval_flip",
+                        "strategy_label": "区间波段",
+                        "item_id": item_id,
+                        "item_name_sc": meta.name_sc,
+                        "item_name_en": meta.name_en,
+                        "category_sc": meta.category_sc,
+                        "pay_currency_id": base_id,
+                        "pay_currency_key": base_key,
+                        "pay_symbol": base_sym,
+                        "pay_qty": pay_qty,
+                        "recv_currency_id": item_id,
+                        "recv_name_sc": meta.name_sc,
+                        "recv_qty_min": recv_min,
+                        "recv_qty_max": recv_max,
+                        "buy_price_lo": round(band["buy_lo"], 4),
+                        "buy_price_hi": band["buy_hi"], "max_qty": max_qty,
+                        "buy_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(band['buy_lo'])}~{_fmt_rate(band['buy_hi'])} {base_sym}",
+                        "target_sell_currency_id": base_id,
+                        "target_sell_symbol": base_sym,
+                        "target_sell_price_lo": round(band["sell_lo"], 4),
+                        "target_sell_price_hi": round(band["sell_hi"], 4),
+                        "sell_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(band['sell_lo'])}~{_fmt_rate(band['sell_hi'])} {base_sym}",
+                        "sell_recv_min": sell_recv_min,
+                        "sell_recv_max": sell_recv_max,
+                        "entry_cost_e": round(cost_e, 1),
+                        "est_profit_e_min": round(profit_e_min, 1),
+                        "est_profit_e_max": round(profit_e_max, 1),
+                        "gold_min": gold_min,
+                        "gold_max": gold_max,
+                        "gold_weight": gold_weight,
+                        "gold_level": gold_level,
+                        "est_wait_minutes": est_wait_min,
+                        "active_ratio": round(band["active_ratio"], 2),
+                        "bid_support_ratio": round(band["bid_support_ratio"], 2),
+                        "fill_prob": round(fill_prob, 2),
+                        "trend_pct": round(band["trend_pct"], 1),
+                        "invalidation_text": f"挂单超过 {int(max(45, est_wait_min * 1.8))} 分钟未成，或市场均价跌破 {_fmt_rate(band['buy_lo'] * 0.88)} {base_sym}",
+                        "rationale_text": f"近 {band['window_hours']}h 连续活跃 {int(band['active_ratio']*100)}%，已过滤 1:1 极值毛刺；净化后区间 P20={_fmt_rate(band['p20'])} / P80={_fmt_rate(band['p80'])} {base_sym}。",
+                        "score": round(score, 2),
+                    }
+                )
 
     # ------------------------------------------------------------------
     # Strategy 2: Cross-currency route (buy X in Q_in, sell X in Q_out)
@@ -712,8 +666,6 @@ def recommend_for_round(
             in_id = core_ids[in_key]
             in_e = float(rates_by_id[in_id])
             item_e = in_band["p_ref"] * in_e
-            if item_e < 1.0:
-                continue
 
             for out_key, out_band in qmap.items():
                 if out_key == in_key:
@@ -736,96 +688,83 @@ def recommend_for_round(
                     sell_hi = sell_lo * 1.02
 
                 eff_hourly = min(in_band["hourly_rate_x"], out_band["hourly_rate_x"])
-                pay_qty = _choose_pay_qty(avail, buy_hi, eff_hourly, base_e=in_e)
-                if pay_qty < 1:
-                    continue
-                recv_min = int(math.floor(pay_qty / buy_hi))
-                recv_max = int(math.floor(pay_qty / buy_lo))
-                if recv_min < 1:
-                    continue
-                recv_max = max(recv_min, recv_max)
-                actual_pay_hi = int(math.ceil(recv_min * buy_hi))
-                if actual_pay_hi < pay_qty and actual_pay_hi >= 1:
-                    pay_qty = actual_pay_hi
-                    recv_max = max(recv_min, int(math.floor(pay_qty / buy_lo)))
+                for recv_min, max_qty in _lot_sizes(avail, buy_hi, eff_hourly):
+                    pay_qty = math.ceil(recv_min * buy_hi)
+                    recv_max = max(recv_min, math.floor(pay_qty / buy_lo))
+                    sell_recv_min = int(math.floor(recv_min * sell_lo))
+                    sell_recv_max = int(math.floor(recv_max * sell_hi))
+                    if sell_recv_min < 1:
+                        continue
 
-                sell_recv_min = int(math.floor(recv_min * sell_lo))
-                sell_recv_max = int(math.floor(recv_max * sell_hi))
-                if sell_recv_min < 1:
-                    continue
+                    cost_e = pay_qty * in_e
+                    profit_e_min = sell_recv_min * out_e - cost_e
+                    profit_e_max = sell_recv_max * out_e - cost_e
+                    mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
+                    if not profit_e_min >= MIN_PROFIT_E:
+                        continue
 
-                cost_e = pay_qty * in_e
-                profit_e_min = sell_recv_min * out_e - cost_e
-                profit_e_max = sell_recv_max * out_e - cost_e
-                mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
-                if not profit_e_min >= MIN_PROFIT_E:
-                    continue
+                    g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, item_e)
+                    g2 = compute_gold_metrics(catalog, out_id, sell_recv_min, sell_recv_max, sell_recv_max * out_e, out_e)
+                    gold_min = g1["gold_min"] + g2["gold_min"]
+                    gold_max = g1["gold_max"] + g2["gold_max"]
+                    gold_weight = round(0.55 * g1["gold_weight"] + 0.45 * g2["gold_weight"], 1)
+                    gold_level = "省金" if gold_weight <= 36 else ("适中" if gold_weight <= 64 else "费金")
 
-                g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, item_e)
-                g2 = compute_gold_metrics(catalog, out_id, sell_recv_min, sell_recv_max, sell_recv_max * out_e, out_e)
-                gold_min = g1["gold_min"] + g2["gold_min"]
-                gold_max = g1["gold_max"] + g2["gold_max"]
-                if gold_max > SINGLE_ORDER_GOLD_SOFT_CAP and recv_min > 1:
-                    continue
-                gold_weight = round(0.55 * g1["gold_weight"] + 0.45 * g2["gold_weight"], 1)
-                gold_level = "省金" if gold_weight <= 36 else ("适中" if gold_weight <= 64 else "费金")
-
-                est_wait_min = round(_clip(15.0, 200.0, 60.0 * (recv_max / max(0.2, 0.12 * eff_hourly)) * 1.5), 0)
-                min_act = min(in_band["active_ratio"], out_band["active_ratio"])
-                fill_prob = _clip(0.35, 0.92, min_act * 0.9)
-                score = (
-                    45.0 * math.log1p(max(0.0, mid_profit_e)) / math.log1p(120.0)
-                    + 22.0 * fill_prob
-                    + 23.0 * (1.0 - gold_weight / 100.0)
-                    + 10.0 * math.exp(-est_wait_min / 90.0)
-                )
-                meta = catalog.get(item_id)
-                in_sym = CORE_LABELS[in_key]
-                out_sym = CORE_LABELS[out_key]
-                candidates.append(
-                    {
-                        "id": f"cross:{in_key}:{out_key}:{item_id}",
-                        "strategy": "cross_route",
-                        "strategy_label": f"跨币套利 {in_sym}→{out_sym}",
-                        "item_id": item_id,
-                        "item_name_sc": meta.name_sc,
-                        "item_name_en": meta.name_en,
-                        "category_sc": meta.category_sc,
-                        "pay_currency_id": in_id,
-                        "pay_currency_key": in_key,
-                        "pay_symbol": in_sym,
-                        "pay_qty": pay_qty,
-                        "recv_currency_id": item_id,
-                        "recv_name_sc": meta.name_sc,
-                        "recv_qty_min": recv_min,
-                        "recv_qty_max": recv_max,
-                        "buy_price_lo": round(buy_lo, 4),
-                        "buy_price_hi": round(buy_hi, 4),
-                        "buy_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(buy_lo)}~{_fmt_rate(buy_hi)} {in_sym}",
-                        "target_sell_currency_id": out_id,
-                        "target_sell_symbol": out_sym,
-                        "target_sell_price_lo": round(sell_lo, 4),
-                        "target_sell_price_hi": round(sell_hi, 4),
-                        "sell_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(sell_lo)}~{_fmt_rate(sell_hi)} {out_sym}",
-                        "sell_recv_min": sell_recv_min,
-                        "sell_recv_max": sell_recv_max,
-                        "entry_cost_e": round(cost_e, 1),
-                        "est_profit_e_min": round(profit_e_min, 1),
-                        "est_profit_e_max": round(profit_e_max, 1),
-                        "gold_min": gold_min,
-                        "gold_max": gold_max,
-                        "gold_weight": gold_weight,
-                        "gold_level": gold_level,
-                        "est_wait_minutes": est_wait_min,
-                        "active_ratio": round(min_act, 2),
-                        "bid_support_ratio": round(min(in_band["bid_support_ratio"], out_band["bid_support_ratio"]), 2),
-                        "fill_prob": round(fill_prob, 2),
-                        "trend_pct": round(in_band["trend_pct"], 1),
-                        "invalidation_text": f"挂单超过 {int(max(45, est_wait_min * 1.8))} 分钟未成，或 {in_sym}/{out_sym} 跨盘折算差价收窄至 3% 以下",
-                        "rationale_text": f"{in_sym} 盘口折合 {in_band['p_ref']*in_e:.1f}E，{out_sym} 盘口折合 {out_band['p_ref']*out_e:.1f}E，跨币价差约 {edge_mid_pct:.1f}%；走 {out_sym} 出口{'更省金币' if out_key in ('divine', 'chaos') else '变现快'}。",
-                        "score": round(score, 2),
-                    }
-                )
+                    est_wait_min = round(_clip(15.0, 200.0, 60.0 * (recv_max / max(0.2, 0.12 * eff_hourly)) * 1.5), 0)
+                    min_act = min(in_band["active_ratio"], out_band["active_ratio"])
+                    fill_prob = _clip(0.35, 0.92, min_act * 0.9)
+                    score = (
+                        45.0 * math.log1p(max(0.0, mid_profit_e)) / math.log1p(120.0)
+                        + 22.0 * fill_prob
+                        + 10.0 * math.exp(-est_wait_min / 90.0)
+                    )
+                    meta = catalog.get(item_id)
+                    in_sym = CORE_LABELS[in_key]
+                    out_sym = CORE_LABELS[out_key]
+                    candidates.append(
+                        {
+                            "id": f"cross:{in_key}:{out_key}:{item_id}",
+                            "strategy": "cross_route",
+                            "strategy_label": f"跨币套利 {in_sym}→{out_sym}",
+                            "item_id": item_id,
+                            "item_name_sc": meta.name_sc,
+                            "item_name_en": meta.name_en,
+                            "category_sc": meta.category_sc,
+                            "pay_currency_id": in_id,
+                            "pay_currency_key": in_key,
+                            "pay_symbol": in_sym,
+                            "pay_qty": pay_qty,
+                            "recv_currency_id": item_id,
+                            "recv_name_sc": meta.name_sc,
+                            "recv_qty_min": recv_min,
+                            "recv_qty_max": recv_max,
+                            "buy_price_lo": round(buy_lo, 4),
+                            "buy_price_hi": buy_hi, "max_qty": max_qty,
+                            "buy_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(buy_lo)}~{_fmt_rate(buy_hi)} {in_sym}",
+                            "target_sell_currency_id": out_id,
+                            "target_sell_symbol": out_sym,
+                            "target_sell_price_lo": round(sell_lo, 4),
+                            "target_sell_price_hi": round(sell_hi, 4),
+                            "sell_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(sell_lo)}~{_fmt_rate(sell_hi)} {out_sym}",
+                            "sell_recv_min": sell_recv_min,
+                            "sell_recv_max": sell_recv_max,
+                            "entry_cost_e": round(cost_e, 1),
+                            "est_profit_e_min": round(profit_e_min, 1),
+                            "est_profit_e_max": round(profit_e_max, 1),
+                            "gold_min": gold_min,
+                            "gold_max": gold_max,
+                            "gold_weight": gold_weight,
+                            "gold_level": gold_level,
+                            "est_wait_minutes": est_wait_min,
+                            "active_ratio": round(min_act, 2),
+                            "bid_support_ratio": round(min(in_band["bid_support_ratio"], out_band["bid_support_ratio"]), 2),
+                            "fill_prob": round(fill_prob, 2),
+                            "trend_pct": round(in_band["trend_pct"], 1),
+                            "invalidation_text": f"挂单超过 {int(max(45, est_wait_min * 1.8))} 分钟未成，或 {in_sym}/{out_sym} 跨盘折算差价收窄至 3% 以下",
+                            "rationale_text": f"{in_sym} 盘口折合 {in_band['p_ref']*in_e:.1f}E，{out_sym} 盘口折合 {out_band['p_ref']*out_e:.1f}E，跨币价差约 {edge_mid_pct:.1f}%；走 {out_sym} 出口{'更省金币' if out_key in ('divine', 'chaos') else '变现快'}。",
+                            "score": round(score, 2),
+                        }
+                    )
 
     # ------------------------------------------------------------------
     # Strategy 3: Mean-reversion dip hold (24h liquid & Z <= -1.3)
@@ -843,8 +782,6 @@ def recommend_for_round(
         base_e = float(rates_by_id[base_id])
         p_now = sig["p_now"]
         med_24 = sig["med_24"]
-        if p_now * base_e < 1.0:
-            continue
         active_ratio = sig["active_ratio"]
         bid_support = sig["bid_support"]
         z = sig["z_score"]
@@ -858,116 +795,80 @@ def recommend_for_round(
         sell_lo = direct["sell_lo"]
         sell_hi = max(sell_lo, med_24 * 0.99)
 
-        pay_qty = _choose_pay_qty(avail, buy_hi, hourly_rate_x, base_e=base_e)
-        if pay_qty < 1:
-            continue
-        recv_min = int(math.floor(pay_qty / buy_hi))
-        recv_max = int(math.floor(pay_qty / buy_lo))
-        if recv_min < 1:
-            continue
-        recv_max = max(recv_min, recv_max)
-        actual_pay_hi = int(math.ceil(recv_min * buy_hi))
-        if actual_pay_hi < pay_qty and actual_pay_hi >= 1:
-            pay_qty = actual_pay_hi
-            recv_max = max(recv_min, int(math.floor(pay_qty / buy_lo)))
-        sell_recv_min = int(math.floor(recv_min * sell_lo))
-        sell_recv_max = int(math.floor(recv_max * sell_hi))
-        cost_e = pay_qty * base_e
-        profit_e_min = (sell_recv_min - pay_qty) * base_e
-        profit_e_max = (sell_recv_max - pay_qty) * base_e
-        mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
-        if not profit_e_min >= MIN_PROFIT_E:
-            continue
+        for recv_min, max_qty in _lot_sizes(avail, buy_hi, min(hourly_rate_x, direct["hourly_rate_x"])):
+            pay_qty = math.ceil(recv_min * buy_hi)
+            recv_max = max(recv_min, math.floor(pay_qty / buy_lo))
+            sell_recv_min = int(math.floor(recv_min * sell_lo))
+            sell_recv_max = int(math.floor(recv_max * sell_hi))
+            cost_e = pay_qty * base_e
+            profit_e_min = (sell_recv_min - pay_qty) * base_e
+            profit_e_max = (sell_recv_max - pay_qty) * base_e
+            mid_profit_e = 0.5 * (profit_e_min + profit_e_max)
+            if not profit_e_min >= MIN_PROFIT_E:
+                continue
 
-        g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, p_now * base_e)
-        g2 = compute_gold_metrics(catalog, base_id, max(1, sell_recv_min), max(1, sell_recv_max), max(1.0, sell_recv_max * base_e), base_e)
-        if (g1["gold_max"] + g2["gold_max"]) > SINGLE_ORDER_GOLD_SOFT_CAP and recv_min > 1:
-            continue
-        gold_weight = round(0.55 * g1["gold_weight"] + 0.45 * g2["gold_weight"], 1)
-        gold_level = "省金" if gold_weight <= 36 else ("适中" if gold_weight <= 64 else "费金")
-        est_wait_min = 120.0
-        score = (
-            42.0 * math.log1p(max(0.0, mid_profit_e)) / math.log1p(120.0)
-            + 22.0 * active_ratio
-            + 20.0 * (1.0 - gold_weight / 100.0)
-            + 6.0
-        )
-        meta = catalog.get(item_id)
-        discount_pct = (med_24 - p_now) / med_24 * 100.0
-        candidates.append(
-            {
-                "id": f"dip:{base_key}:{item_id}",
-                "strategy": "dip_hold",
-                "strategy_label": "超跌低吸",
-                "item_id": item_id,
-                "item_name_sc": meta.name_sc,
-                "item_name_en": meta.name_en,
-                "category_sc": meta.category_sc,
-                "pay_currency_id": base_id,
-                "pay_currency_key": base_key,
-                "pay_symbol": base_sym,
-                "pay_qty": pay_qty,
-                "recv_currency_id": item_id,
-                "recv_name_sc": meta.name_sc,
-                "recv_qty_min": recv_min,
-                "recv_qty_max": recv_max,
-                "buy_price_lo": round(buy_lo, 4),
-                "buy_price_hi": round(buy_hi, 4),
-                "buy_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(buy_lo)}~{_fmt_rate(buy_hi)} {base_sym}",
-                "target_sell_currency_id": base_id,
-                "target_sell_symbol": base_sym,
-                "target_sell_price_lo": round(sell_lo, 4),
-                "target_sell_price_hi": round(sell_hi, 4),
-                "sell_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(sell_lo)}~{_fmt_rate(sell_hi)} {base_sym}",
-                "sell_recv_min": sell_recv_min,
-                "sell_recv_max": sell_recv_max,
-                "entry_cost_e": round(cost_e, 1),
-                "est_profit_e_min": round(profit_e_min, 1),
-                "est_profit_e_max": round(profit_e_max, 1),
-                "gold_min": g1["gold_min"] + g2["gold_min"],
-                "gold_max": g1["gold_max"] + g2["gold_max"],
-                "gold_weight": gold_weight,
-                "gold_level": gold_level,
-                "est_wait_minutes": est_wait_min,
-                "active_ratio": round(active_ratio, 2),
-                "bid_support_ratio": round(bid_support, 2),
-                "fill_prob": round(_clip(0.4, 0.85, active_ratio * 0.8), 2),
-                "trend_pct": round(sig["drift_6h"] * 100.0, 1),
-                "invalidation_text": f"挂单超过 {int(est_wait_min * 1.8)} 分钟未成，或继续破位下跌超过 15%",
-                "rationale_text": f"24h 活跃率 {int(active_ratio*100)}%，较中位折价 {discount_pct:.1f}%（Z={z:.2f}）。",
-                "score": round(score, 2),
-            }
-        )
+            g1 = compute_gold_metrics(catalog, item_id, recv_min, recv_max, cost_e, p_now * base_e)
+            g2 = compute_gold_metrics(catalog, base_id, max(1, sell_recv_min), max(1, sell_recv_max), max(1.0, sell_recv_max * base_e), base_e)
+            gold_weight = round(0.55 * g1["gold_weight"] + 0.45 * g2["gold_weight"], 1)
+            gold_level = "省金" if gold_weight <= 36 else ("适中" if gold_weight <= 64 else "费金")
+            est_wait_min = 120.0
+            score = (
+                42.0 * math.log1p(max(0.0, mid_profit_e)) / math.log1p(120.0)
+                + 22.0 * active_ratio
+                + 6.0
+            )
+            meta = catalog.get(item_id)
+            discount_pct = (med_24 - p_now) / med_24 * 100.0
+            candidates.append(
+                {
+                    "id": f"dip:{base_key}:{item_id}",
+                    "strategy": "dip_hold",
+                    "strategy_label": "超跌低吸",
+                    "item_id": item_id,
+                    "item_name_sc": meta.name_sc,
+                    "item_name_en": meta.name_en,
+                    "category_sc": meta.category_sc,
+                    "pay_currency_id": base_id,
+                    "pay_currency_key": base_key,
+                    "pay_symbol": base_sym,
+                    "pay_qty": pay_qty,
+                    "recv_currency_id": item_id,
+                    "recv_name_sc": meta.name_sc,
+                    "recv_qty_min": recv_min,
+                    "recv_qty_max": recv_max,
+                    "buy_price_lo": round(buy_lo, 4),
+                    "buy_price_hi": buy_hi, "max_qty": max_qty,
+                    "buy_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(buy_lo)}~{_fmt_rate(buy_hi)} {base_sym}",
+                    "target_sell_currency_id": base_id,
+                    "target_sell_symbol": base_sym,
+                    "target_sell_price_lo": round(sell_lo, 4),
+                    "target_sell_price_hi": round(sell_hi, 4),
+                    "sell_ratio_text": f"1 {meta.name_sc} ≈ {_fmt_rate(sell_lo)}~{_fmt_rate(sell_hi)} {base_sym}",
+                    "sell_recv_min": sell_recv_min,
+                    "sell_recv_max": sell_recv_max,
+                    "entry_cost_e": round(cost_e, 1),
+                    "est_profit_e_min": round(profit_e_min, 1),
+                    "est_profit_e_max": round(profit_e_max, 1),
+                    "gold_min": g1["gold_min"] + g2["gold_min"],
+                    "gold_max": g1["gold_max"] + g2["gold_max"],
+                    "gold_weight": gold_weight,
+                    "gold_level": gold_level,
+                    "est_wait_minutes": est_wait_min,
+                    "active_ratio": round(active_ratio, 2),
+                    "bid_support_ratio": round(bid_support, 2),
+                    "fill_prob": round(_clip(0.4, 0.85, active_ratio * 0.8), 2),
+                    "trend_pct": round(sig["drift_6h"] * 100.0, 1),
+                    "invalidation_text": f"挂单超过 {int(est_wait_min * 1.8)} 分钟未成，或继续破位下跌超过 15%",
+                    "rationale_text": f"24h 活跃率 {int(active_ratio*100)}%，较中位折价 {discount_pct:.1f}%（Z={z:.2f}）。",
+                    "score": round(score, 2),
+                }
+            )
 
-    # Sort all candidates, then reserve up to 1 best pick per available currency key
-    # prioritizing currencies with fewer active leg-1 orders before filling remaining slots.
-    limit = max(1, int(max_items))
-    candidates.sort(key=lambda x: (-x["est_profit_e_min"], -x["score"], x["gold_weight"], x["est_wait_minutes"]))
-    picked: list[dict[str, Any]] = []
-    seen_items: set[str] = set()
-
-    ordered_keys = sorted(CORE_KEYS, key=lambda k: (active_by_key.get(k, 0), CORE_KEYS.index(k)))
-    for key in ordered_keys:
-        if len(picked) >= limit:
-            break
-        if _budget_for_currency(avail_wallet, key) < 1:
-            continue
-        for c in candidates:
-            if c["pay_currency_key"] == key and c["item_id"] not in seen_items:
-                seen_items.add(c["item_id"])
-                picked.append(c)
-                break
-
-    for c in candidates:
-        if len(picked) >= limit:
-            break
-        if c["item_id"] in seen_items:
-            continue
-        seen_items.add(c["item_id"])
-        picked.append(c)
-
-    picked.sort(key=lambda x: (-x["est_profit_e_min"], -x["score"], x["gold_weight"], x["est_wait_minutes"]))
-    return picked
+    candidates.sort(key=lambda r: (-r["est_profit_e_min"], r["est_wait_minutes"]))
+    grouped = {}
+    for row in candidates:
+        grouped.setdefault((row["pay_currency_key"], row["item_id"]), row)
+    return list(grouped.values())[:max_items]
 
 
 def diagnose_and_refresh_orders(

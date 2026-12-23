@@ -297,13 +297,10 @@
       recsPanel.classList.remove("hidden");
 
       const aw = summary.avail_wallet;
-      $("rb-avail").innerHTML = `
-        <span class="wallet-pill">${orbBadge("D", true)}<strong class="tabular">${fmtInt(aw.d)}</strong></span>
-        <span class="wallet-pill">${orbBadge("C", true)}<strong class="tabular">${fmtInt(aw.c)}</strong></span>
-        <span class="wallet-pill">${orbBadge("E", true)}<strong class="tabular">${fmtInt(aw.e)}</strong></span>
-      `;
-
-      const metaParts = [`起始 ${fmtWalletPlain(summary.start_wallet)}`];
+      renderWallet(aw);
+      const start = summary.start_wallet;
+      const total = start.d*data.rates_e.divine + start.c*data.rates_e.chaos + start.e;
+      const metaParts = [`总资产约 ${fmtNum((total+summary.net_profit_e_min)/data.rates_e.divine,2)} D`];
       const lk = summary.locked_wallet;
       const lockedItems = [];
       if (lk.d > 0) lockedItems.push(`${fmtInt(lk.d)} D`);
@@ -323,7 +320,7 @@
         (summary.gold_max > 0 ? ` · 累计盘活 ${fmtGoldRange(summary.gold_min, summary.gold_max)}` : "");
 
       renderOrders(data.active_orders || []);
-      renderRecs(data.recommendations || [], data.rec_empty_reason || "none");
+      renderRecs();
       renderClosed(data.closed_orders || [], closedDetails);
     }
 
@@ -359,7 +356,7 @@
     const best = viable.sort((a,b) => b.pnl - a.pnl)[0];
     const selected = options.find(q => q.valid && q.id === chosenMarkets.get(key)) ||
       (holding && options.find(q => q.valid && q.id === row.target_sell_currency_id)) ||
-      best || options.find(q => q.valid);
+      best || options.filter(q => q.valid).sort((a,b) => b.pnl-a.pnl)[0];
     return { options, selected, best, key, qty };
   }
 
@@ -389,7 +386,7 @@
         chosenMarkets.set(book.key, btn.dataset.market);
         const scroll = window.scrollY;
         if (holding) renderOrders(rows);
-        else renderRecs(rows);
+        else renderRecs();
         window.scrollTo(0, scroll);
       };
     });
@@ -454,7 +451,7 @@
 
   function renderOrders(orders) {
     $("orders-panel").classList.toggle("hidden", !orders.length);
-    $("orders-count").textContent = orders.length;
+    $("orders-count").textContent = orders.length + "/" + window.POE2Engine.MAX_ACTIVE_ORDERS;
     const host = $("active-orders-list");
     host.innerHTML = orders.map((o, index) => {
       const alert = ["cancel_stale", "cancel_drifted"].includes(o.advice_code);
@@ -509,78 +506,162 @@
     });
   }
 
-  function renderRecs(recs, emptyReason = "none") {
-    const countEl = $("recs-count");
+  const wallets = { D:"divine", C:"chaos", E:"exalted" };
+  const sizes = new Map();
+  let payment, pageSize = 10, sortIndex = 5, direction = -1, roundKey;
+
+  function renderWallet(aw) {
+    const data = state.data;
+    const key = "poe2_payment:" + data.league;
+    const current = key + ":" + data.active_round.id;
+    if (current !== roundKey) {
+      roundKey = current;
+      sizes.clear();
+      chosenMarkets.clear();
+      pageSize = 10;
+      try { payment = localStorage.getItem(key); } catch { payment = null; }
+    }
+    const symbols = Object.keys(wallets);
+    const value = sym => aw[sym.toLowerCase()] * data.rates_e[wallets[sym]];
+    if (!symbols.includes(payment)) {
+      payment = symbols.reduce((a,b) => value(a) >= value(b) ? a : b);
+    }
+    try { localStorage.setItem(key, payment); } catch { /* ephemeral selection */ }
+    const host = $("rb-avail");
+    host.innerHTML = symbols.map(sym => `<button type="button" class="wallet-pill"
+      data-pay="${sym}" aria-pressed="${payment === sym}" title="${esc(currencyName(catalog.core[sym],sym))}">
+      ${orbBadge(sym,true)}<strong class="tabular">${fmtInt(aw[sym.toLowerCase()])}</strong></button>`).join("");
+    host.querySelectorAll("[data-pay]").forEach(b => b.onclick = () => {
+      payment = b.dataset.pay;
+      pageSize = 10;
+      renderWallet(aw);
+      renderRecs();
+    });
+  }
+
+  function resizeLot(row, qty) {
+    const pay = Math.ceil(qty * row.buy_price_hi);
+    return {...row, pay_qty:pay, recv_qty_min:qty, recv_qty_max:qty,
+      entry_cost_e:pay * state.data.rates_e[row.pay_currency_key]};
+  }
+
+  function lotDetails(r, q) {
+    const market = state.mode === "static" ? state.snapshot : state.data;
+    const qty = r.recv_qty_min;
+    const key = wallets[q.symbol];
+    const buy = market.bands_12[r.item_id + "|" + r.pay_currency_key];
+    const sell = market.bands_12[r.item_id + "|" + key];
+    const volume = Math.min(buy.hourly_rate_x, sell.hourly_rate_x);
+    const wait = Math.max(12, Math.ceil(90 * qty / Math.max(.2, .12 * volume)));
+    const upper = Math.max(q.total, Math.floor(qty * (sell.sell_hi || sell.sell_lo)));
+    const outRate = market.rates_e[key];
+    const gold = window.POE2Engine.computeGoldMetrics;
+    const g1 = gold(market,r.item_id,qty,qty,r.entry_cost_e,r.entry_cost_e/qty);
+    const g2 = gold(market,q.id,q.total,upper,upper*outRate,outRate);
+    return {wait, high: upper*outRate-r.entry_cost_e, gold:fmtGoldRange(g1.gold_min+g2.gold_min,g1.gold_max+g2.gold_max)};
+  }
+
+  function renderRecs(focusId) {
+    const data = state.data;
     const host = $("recs-list");
-    if (blocked(state.data)) {
-      recs = [];
-      emptyReason = "stale";
-    }
-    recs = recs.map(r => [r, saleOptions(r, false).best?.pnl ?? -Infinity])
-      .filter(([, pnl]) => pnl >= 100).sort((a,b) => b[1] - a[1]).map(([r]) => r);
-    if (!recs.length) {
-      countEl.classList.add("hidden");
-      let msg = "暂无符合收益门槛的交易，行情更新后自动重算。";
-      if (emptyReason === "stale") {
-        msg = "行情已过期或不可用，暂停新买单推荐。已有订单仍可管理。";
-      } else if (emptyReason === "slots_full") {
-        msg = "当前已有 5 笔交易正在跟进，先等上方挂单成交或撤单空出位置后，会自动补充新推荐。";
-      } else if (emptyReason === "action_pending") {
-        msg = "上方有多笔「已到货待挂卖单」或「建议撤单」待处理，请先同步处理后再看新买单。";
-      }
-      host.innerHTML = `<div class="empty-guide"><span class="empty-guide-icon">—</span><span>${esc(msg)}</span></div>`;
-      return;
-    }
-
-    countEl.textContent = recs.length;
-    countEl.classList.remove("hidden");
-
+    const count = $("recs-count");
+    const rate = data.rates_e[wallets[payment]];
+    const full = data.active_orders.length >= window.POE2Engine.MAX_ACTIVE_ORDERS;
+    $("rec-title").textContent = payment + " 买入机会";
     const labels = ["通货", "单个利润", "推荐数量", "买入单价", "卖出单价", "总利润", "操作"];
     const cell = (i, value) => `<div class="metric"><small>${labels[i]}</small>${value}</div>`;
     const opened = new Set([...host.querySelectorAll(".idea.expanded")].map(el => el.dataset.idea));
-    host.innerHTML = `<div class="idea heading">${labels.map(label => `<span>${label}</span>`).join("")}</div>` +
-      recs.map((r, idx) => {
-        const qty = r.recv_qty_min;
-        const book = saleOptions(r, false);
-        const q = book.selected;
-        const open = opened.has(String(r.id));
-        const price = (n, sym) => n.toLocaleString("zh-CN", {maximumSignificantDigits: 5}) + " " + esc(sym);
-        const gain = (n, digits) => `<span class="${pnlClass(n,n)}">${fmtSigned(n,digits)} E</span>`;
-        return `<article class="idea${open ? " expanded" : ""}" data-row="${idx}" data-idea="${esc(r.id)}">
-          ${tradeName(r.item_id, r.item_name_sc, r.pay_currency_id, "")}
-          ${cell(1, gain(q.pnl / qty, 2))}
-          ${cell(2, fmtInt(qty) + " 个")}
-          ${cell(3, price(r.pay_qty / qty, r.pay_symbol))}
-          ${cell(4, `<button type="button" class="compare" aria-expanded="${open}" aria-controls="prices-${idx}" title="比较 D / C / E 卖价">${price(q.price, q.symbol)} <span>⌄</span></button>`)}
-          ${cell(5, gain(q.pnl, 1))}
-          <button class="btn btn-gold btn-sm" type="button" data-place-idx="${idx}" ${q.pnl < 100 ? "disabled" : ""}>${q.pnl < 100 ? "低于 100 E" : "已挂买单"}</button>
-          <div class="breakdown" id="prices-${idx}">
-            <div><strong>买入 ${fmtInt(qty)} 个，共付 ${fmtInt(r.pay_qty)} ${esc(r.pay_symbol)}</strong>
-              <p>卖出 ${fmtInt(qty)} 个，预计收回 ${fmtInt(q.total)} ${q.symbol}</p>
-              <small>预计等待 ${fmtInt(r.est_wait_minutes)} 分钟${q.planned ? " · 耗金 " + fmtGoldRange(r.gold_min,r.gold_max) : ""}</small>
-            </div>
-            ${marketTable(book)}
-          </div>
-        </article>`;
-      }).join("");
-    host.querySelectorAll(".compare").forEach(btn => {
-      btn.onclick = () => btn.setAttribute("aria-expanded", btn.closest(".idea").classList.toggle("expanded"));
-    });
+    const rows = [];
+    for (const original of blocked(data) ? [] : data.recommendations) {
+      if (original.pay_symbol !== payment) continue;
+      const custom = sizes.get(original.id);
+      const qty = custom && custom <= original.max_qty ? custom : original.recv_qty_min;
+      const r = resizeLot(original, qty);
+      const book = saleOptions(r, false);
+      const q = book.selected;
+      if (!q || (!custom && !book.best)) continue;
+      const fields = [catalog.items[r.item_id]?.tc || r.item_name_sc, q.pnl/qty, qty,
+        r.pay_qty/qty, q.price*data.rates_e[wallets[q.symbol]], q.pnl];
+      rows.push({r,original,book,q,fields});
+    }
+    rows.sort((a,b) => direction * (sortIndex === 0 ?
+      a.fields[0].localeCompare(b.fields[0],"zh") : a.fields[sortIndex]-b.fields[sortIndex]));
+    count.textContent = rows.length;
+    count.classList.toggle("hidden", !rows.length);
+    if (!rows.length) {
+      const msg = blocked(data) ? "行情已过期或不可用，暂停新买单推荐。已有订单仍可管理。" :
+        !data.summary.avail_wallet[payment.toLowerCase()] ? payment+" 可用余额为零，请切换支付通货。" :
+        "当前余额和行情下暂无符合条件的交易。";
+      host.innerHTML = `<div class="empty-guide">${msg}</div>`;
+      return;
+    }
 
-    bindMarkets(host, recs, false);
-    host.querySelectorAll("button[data-place-idx]").forEach(btn => {
-      btn.onclick = () => {
-        const r = recs[Number(btn.dataset.placeIdx)];
-        const q = saleOptions(r, false).selected;
-        if (!q || q.pnl < 100) return;
-        handlePlace(btn, { ...r, recv_qty_max: r.recv_qty_min, target_sell_currency_id: q.id,
-          target_sell_price_lo: q.price, target_sell_price_hi: q.price,
-          est_profit_e_min: q.pnl, est_profit_e_max: q.pnl });
+    const focusIndex = rows.findIndex(x => x.r.id === focusId);
+    if (focusIndex >= pageSize) pageSize = Math.ceil((focusIndex + 1) / 10) * 10;
+    const visible = rows.slice(0,pageSize);
+    const gain = n => `<span class="${pnlClass(n,n)}">${n>0?"+":""}${(n/rate).toLocaleString("zh-CN",{maximumSignificantDigits:5})} ${payment}</span>`;
+    const price = (n,sym) => n.toLocaleString("zh-CN",{maximumSignificantDigits:6})+" "+esc(sym);
+    host.innerHTML = '<div class="idea heading">' + labels.map((label,i) => i===6 ? "<span>操作</span>" :
+      `<button class="sort-col" data-sort="${i}">${label}${sortIndex===i ? direction===1?" ↑":" ↓":""}</button>`).join("") + "</div>" +
+      visible.map(({r,original,q,book},idx) => {
+        const qty = r.recv_qty_min;
+        const open = opened.has(String(r.id));
+        const detail = lotDetails(r,q);
+        const reason = full ? "在途已满" : q.thin ? "量低" : q.pnl<100 ? "低于 100 E" : "";
+        return `<article class="idea${open?" expanded":""}" data-row="${idx}" data-idea="${esc(r.id)}">
+          ${tradeName(r.item_id,r.item_name_sc,r.pay_currency_id,"")}
+          ${cell(1,gain(q.pnl/qty))}
+          ${cell(2,`<button class="compare" aria-expanded="${open}" aria-label="调整数量 ${qty}">${fmtInt(qty)} 个</button>`)}
+          ${cell(3,price(r.pay_qty/qty,r.pay_symbol))}
+          ${cell(4,`<button class="compare" aria-expanded="${open}" title="比较 D / C / E 卖价">${price(q.price,q.symbol)} <span>⌄</span></button>`)}
+          ${cell(5,`<button class="compare" aria-expanded="${open}" title="查看利润区间">${gain(q.pnl)}</button>`)}
+          <button class="btn btn-gold btn-sm" data-place-idx="${idx}" ${reason?"disabled":""}>${reason||"已挂买单"}</button>
+          <div class="breakdown">
+            <div>
+              <form class="lot-form"><label>买入 <input type="number" value="${qty}" min="1" max="${original.max_qty}" required aria-label="买入数量"></label>
+                <button class="link-action">应用</button><button type="button" class="link-action reset-size">恢复推荐</button></form>
+              <p>最多 ${fmtInt(original.max_qty)} 个 · 共付 ${fmtInt(r.pay_qty)} ${payment}</p>
+              <p>卖出 ${fmtInt(qty)} 个，预计收回 ${fmtInt(q.total)} ${q.symbol}</p>
+              <small>预计 ${detail.wait} 分钟 · 耗金 ${detail.gold}</small>
+              <small>利润区间 ${gain(q.pnl)} ～ ${gain(detail.high)}</small>
+            </div>${marketTable(book)}
+          </div></article>`;
+      }).join("") + (rows.length>pageSize ? '<button class="more-ideas link-action">查看更多 ↓</button>' : "");
+    host.querySelectorAll("[data-sort]").forEach(btn => btn.onclick = () => {
+      const i = Number(btn.dataset.sort);
+      direction = i===sortIndex ? -direction : i===0 ? 1 : -1;
+      sortIndex = i;
+      renderRecs();
+    });
+    const more = host.querySelector(".more-ideas");
+    if (more) more.onclick = () => { pageSize += 10; renderRecs(); };
+    host.querySelectorAll("[data-row]").forEach(el => {
+      const {r,q} = visible[Number(el.dataset.row)];
+      const form = el.querySelector("form");
+      form.onsubmit = e => {
+        e.preventDefault();
+        const qty = form.querySelector("input").valueAsNumber;
+        if (!saleOptions(resizeLot(r,qty),false).selected) return toast("数量不足，无法换回整枚通货");
+        sizes.set(r.id,qty);
+        renderRecs(r.id);
+      };
+      form.querySelector(".reset-size").onclick = () => { sizes.delete(r.id); renderRecs(r.id); };
+      const toggles = el.querySelectorAll(".compare");
+      toggles.forEach(btn => btn.onclick = () => {
+        const open = el.classList.toggle("expanded");
+        toggles.forEach(b => b.setAttribute("aria-expanded", open));
+      });
+      const chart = el.querySelector("[data-open-item]");
+      chart.onclick = () => openPairDrawer(r.item_id,r.pay_currency_id);
+      const place = el.querySelector("[data-place-idx]");
+      place.onclick = () => {
+        if (full || q.thin || q.pnl < 100) return;
+        handlePlace(place,{...r, est_wait_minutes:lotDetails(r,q).wait, target_sell_currency_id:q.id,
+          target_sell_price_lo:q.price,target_sell_price_hi:q.price,est_profit_e_min:q.pnl,est_profit_e_max:q.pnl});
       };
     });
-    host.querySelectorAll("button[data-open-item]").forEach((btn) => {
-      btn.addEventListener("click", () => openPairDrawer(btn.dataset.openItem, btn.dataset.openBase));
-    });
+    bindMarkets(host,visible.map(x=>x.r),false);
+    if (focusIndex >= 0) host.querySelector(`[data-row="${focusIndex}"]`).scrollIntoView({block:"nearest"});
   }
 
   function renderClosed(orders, detailsEl) {

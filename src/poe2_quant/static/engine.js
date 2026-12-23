@@ -5,10 +5,7 @@
   const CORE_KEYS = ["divine", "chaos", "exalted"];
   const CORE_LABELS = { divine: "D", chaos: "C", exalted: "E" };
 
-  const SINGLE_ORDER_SOFT_CAP_E = 6000.0;
-  const SINGLE_ORDER_GOLD_SOFT_CAP = 120000;
-  const MAX_ACTIVE_ORDERS = 5;
-  const MAX_PENDING_ACTIONS = 3;
+  const MAX_ACTIVE_ORDERS = 10;
   const ORDER_CANCEL_COOLDOWN_SECONDS = 2700;
 
   function clip(lo, hi, val) {
@@ -82,20 +79,21 @@
     return { unit_fee: unitFee, fee_exact: exact, gold_min: gMin, gold_max: gMax, gold_weight: weight, gold_level: level };
   }
 
-  function choosePayQty(avail, unitPriceInQ, hourlyRateX, baseE) {
-    if (avail < 1 || unitPriceInQ <= 0) return 0;
-    const walletCap = avail <= 3 ? avail : Math.max(1, Math.floor(avail * 0.4));
-    const volCapQ = Math.max(1, Math.floor(hourlyRateX * 0.12 * unitPriceInQ));
-    const eCapQ = Math.max(1, Math.floor(SINGLE_ORDER_SOFT_CAP_E / Math.max(1e-9, baseE)));
-    let payQty = Math.min(walletCap, volCapQ, eCapQ);
-    if (payQty < unitPriceInQ) {
-      if (avail >= unitPriceInQ && unitPriceInQ <= volCapQ) {
-        payQty = Math.ceil(unitPriceInQ);
-      } else {
-        return 0;
-      }
+  // Sample wallet and two-sided volume budgets, then price whole lots.
+  function lotSizes(avail, price, hourly) {
+    if (!(price > 0 && hourly > 0)) return [];
+    const capacity = Math.max(1, Math.floor(hourly * .12));
+    const max = Math.min(capacity, Math.floor(Math.floor(avail * .4) / price));
+    const sizes = new Set([max]);
+    for (const fraction of [.125, .25, .5, .75]) {
+      sizes.add(Math.floor(max * fraction));
     }
-    return Math.max(0, Math.min(avail, payQty));
+    // A single extra item may cost a whole additional orb.
+    for (const qty of [...sizes]) {
+      sizes.add(Math.floor((Math.ceil(qty * price) - 1) / price));
+    }
+    return [...sizes].filter(q => q > 0 && Math.ceil(q * price) <= Math.floor(avail * .4))
+      .map(q => [q, max]);
   }
 
   function rateByKey(snap, key) {
@@ -148,32 +146,20 @@
     return snap.bands_12?.[`${itemId}|${qKey}`] || null;
   }
 
-  function evaluateRecommendations(snap, availWallet, activeOrders, closedOrders, tsNow, maxItems = 5) {
-    const openCount = activeOrders.filter((o) => o.status === "placed" || o.status === "holding").length;
-    if (openCount >= MAX_ACTIVE_ORDERS) return [[], "slots_full"];
+  function evaluateRecommendations(snap, availWallet, activeOrders, closedOrders, tsNow, maxItems = Infinity) {
 
-    const pendingActions = activeOrders.filter(
-      (o) => o.status === "holding" || o.advice_code === "cancel_stale" || o.advice_code === "cancel_drifted"
-    ).length;
-    if (pendingActions >= MAX_PENDING_ACTIONS) return [[], "action_pending"];
-
-    const limit = Math.max(1, Math.min(maxItems, MAX_ACTIVE_ORDERS - openCount));
     const totalUnits = CORE_KEYS.reduce((s, k) => s + Math.max(0, Math.floor(availWallet[k] || 0)), 0);
     if (totalUnits <= 0) return [[], "no_opportunity"];
 
     const cids = snap.core_ids || {};
     const coreIdSet = new Set([cids.exalted, cids.chaos, cids.divine]);
     const busyItems = new Set();
-    const activeByKey = { divine: 0, chaos: 0, exalted: 0 };
 
     for (const o of activeOrders) {
       if (o.status === "placed" || o.status === "holding") {
         if (!coreIdSet.has(o.recv_currency_id)) busyItems.add(o.recv_currency_id);
         if (!coreIdSet.has(o.pay_currency_id)) busyItems.add(o.pay_currency_id);
-        if (Number(o.leg) === 1) {
-          const pk = baseKeyFor(snap, o.pay_currency_id);
-          if (pk in activeByKey) activeByKey[pk] += 1;
-        }
+
       }
     }
 
@@ -201,76 +187,66 @@
         if (quoteId !== baseId || coreIdSet.has(itemId) || busyItems.has(itemId)) continue;
         if (band.active_ratio < 0.65 || band.bid_support_ratio < 0.55 || band.trend_pct < -10.0) continue;
         const itemPriceE = band.p_ref * baseE;
-        if (itemPriceE < 1.0) continue;
 
-        let payQty = choosePayQty(avail, band.buy_hi, band.hourly_rate_x, baseE);
-        if (payQty < 1) continue;
-        const recvMin = Math.floor(payQty / band.buy_hi);
-        if (recvMin < 1) continue;
-        let recvMax = Math.max(recvMin, Math.floor(payQty / band.buy_lo));
-        const actualPayHi = Math.ceil(recvMin * band.buy_hi);
-        if (actualPayHi < payQty && actualPayHi >= 1) {
-          payQty = actualPayHi;
-          recvMax = Math.max(recvMin, Math.floor(payQty / band.buy_lo));
+        for (const [recvMin, maxQty] of lotSizes(avail, band.buy_hi, band.hourly_rate_x)) {
+          const payQty = Math.ceil(recvMin * band.buy_hi);
+          const recvMax = Math.max(recvMin, Math.floor(payQty / band.buy_lo));
+          const sellRecvMin = Math.floor(recvMin * band.sell_lo);
+          const sellRecvMax = Math.floor(recvMax * band.sell_hi);
+          const costE = payQty * baseE;
+          const profitMin = (sellRecvMin - payQty) * baseE;
+          const profitMax = (sellRecvMax - payQty) * baseE;
+          const midProfit = 0.5 * (profitMin + profitMax);
+          if (!(profitMin >= MIN_PROFIT_E)) continue;
+
+          const g1 = computeGoldMetrics(snap, itemId, recvMin, recvMax, costE, itemPriceE);
+          const g2 = computeGoldMetrics(snap, baseId, Math.max(1, sellRecvMin), Math.max(1, sellRecvMax), Math.max(1, sellRecvMax * baseE), baseE);
+          const goldMin = g1.gold_min + g2.gold_min;
+          const goldMax = g1.gold_max + g2.gold_max;
+          const goldWeight = Math.round((0.55 * g1.gold_weight + 0.45 * g2.gold_weight) * 10) / 10;
+          const goldLevel = goldWeight <= 36 ? "省金" : goldWeight <= 64 ? "适中" : "费金";
+          const estWaitMin = Math.round(clip(12, 240, 60 * (recvMax / Math.max(0.2, 0.12 * band.hourly_rate_x)) * 1.4));
+          const fillProb = clip(0.35, 0.95, 0.45 * band.active_ratio + 0.35 * band.two_sided_ratio + 0.2 * (1 - Math.min(1, band.vwap_cv * 2.5)));
+          const score =
+            (45 * Math.log1p(Math.max(0, midProfit))) / Math.log1p(120) +
+            25 * fillProb +
+            10 * Math.exp(-estWaitMin / 90);
+          const meta = itemMeta(snap, itemId);
+          candidates.push({
+            id: `flip:${baseKey}:${itemId}`,
+            strategy: "interval_flip",
+            strategy_label: "区间波段",
+            item_id: itemId,
+            item_name_sc: meta.name_sc,
+            item_name_en: meta.name_en,
+            category_sc: meta.category_sc,
+            pay_currency_id: baseId,
+            pay_currency_key: baseKey,
+            pay_symbol: baseSym,
+            pay_qty: payQty,
+            recv_currency_id: itemId,
+            recv_name_sc: meta.name_sc,
+            recv_qty_min: recvMin,
+            recv_qty_max: recvMax,
+            buy_price_lo: Number(band.buy_lo.toFixed(4)),
+            buy_price_hi: band.buy_hi, max_qty: maxQty,
+            target_sell_currency_id: baseId,
+            target_sell_symbol: baseSym,
+            target_sell_price_lo: Number(band.sell_lo.toFixed(4)),
+            target_sell_price_hi: Number(band.sell_hi.toFixed(4)),
+            sell_recv_min: sellRecvMin,
+            sell_recv_max: sellRecvMax,
+            entry_cost_e: Number(costE.toFixed(1)),
+            est_profit_e_min: Number(profitMin.toFixed(1)),
+            est_profit_e_max: Number(profitMax.toFixed(1)),
+            gold_min: goldMin,
+            gold_max: goldMax,
+            gold_weight: goldWeight,
+            gold_level: goldLevel,
+            est_wait_minutes: estWaitMin,
+            score: Number(score.toFixed(2)),
+          });
         }
-
-        const sellRecvMin = Math.floor(recvMin * band.sell_lo);
-        const sellRecvMax = Math.floor(recvMax * band.sell_hi);
-        const costE = payQty * baseE;
-        const profitMin = (sellRecvMin - payQty) * baseE;
-        const profitMax = (sellRecvMax - payQty) * baseE;
-        const midProfit = 0.5 * (profitMin + profitMax);
-        if (!(profitMin >= MIN_PROFIT_E)) continue;
-
-        const g1 = computeGoldMetrics(snap, itemId, recvMin, recvMax, costE, itemPriceE);
-        const g2 = computeGoldMetrics(snap, baseId, Math.max(1, sellRecvMin), Math.max(1, sellRecvMax), Math.max(1, sellRecvMax * baseE), baseE);
-        const goldMin = g1.gold_min + g2.gold_min;
-        const goldMax = g1.gold_max + g2.gold_max;
-        if (goldMax > SINGLE_ORDER_GOLD_SOFT_CAP && recvMin > 1) continue;
-        const goldWeight = Math.round((0.55 * g1.gold_weight + 0.45 * g2.gold_weight) * 10) / 10;
-        const goldLevel = goldWeight <= 36 ? "省金" : goldWeight <= 64 ? "适中" : "费金";
-        const estWaitMin = Math.round(clip(12, 240, 60 * (recvMax / Math.max(0.2, 0.12 * band.hourly_rate_x)) * 1.4));
-        const fillProb = clip(0.35, 0.95, 0.45 * band.active_ratio + 0.35 * band.two_sided_ratio + 0.2 * (1 - Math.min(1, band.vwap_cv * 2.5)));
-        const score =
-          (45 * Math.log1p(Math.max(0, midProfit))) / Math.log1p(120) +
-          25 * fillProb +
-          20 * (1 - goldWeight / 100) +
-          10 * Math.exp(-estWaitMin / 90);
-        const meta = itemMeta(snap, itemId);
-        candidates.push({
-          id: `flip:${baseKey}:${itemId}`,
-          strategy: "interval_flip",
-          strategy_label: "区间波段",
-          item_id: itemId,
-          item_name_sc: meta.name_sc,
-          item_name_en: meta.name_en,
-          category_sc: meta.category_sc,
-          pay_currency_id: baseId,
-          pay_currency_key: baseKey,
-          pay_symbol: baseSym,
-          pay_qty: payQty,
-          recv_currency_id: itemId,
-          recv_name_sc: meta.name_sc,
-          recv_qty_min: recvMin,
-          recv_qty_max: recvMax,
-          buy_price_lo: Number(band.buy_lo.toFixed(4)),
-          buy_price_hi: Number(band.buy_hi.toFixed(4)),
-          target_sell_currency_id: baseId,
-          target_sell_symbol: baseSym,
-          target_sell_price_lo: Number(band.sell_lo.toFixed(4)),
-          target_sell_price_hi: Number(band.sell_hi.toFixed(4)),
-          sell_recv_min: sellRecvMin,
-          sell_recv_max: sellRecvMax,
-          entry_cost_e: Number(costE.toFixed(1)),
-          est_profit_e_min: Number(profitMin.toFixed(1)),
-          est_profit_e_max: Number(profitMax.toFixed(1)),
-          gold_min: goldMin,
-          gold_max: goldMax,
-          gold_weight: goldWeight,
-          gold_level: goldLevel,
-          est_wait_minutes: estWaitMin,
-          score: Number(score.toFixed(2)),
-        });
       }
     }
 
@@ -293,7 +269,6 @@
         const inId = cids[inKey];
         const inE = rateByKey(snap, inKey);
         const itemE = inBand.p_ref * inE;
-        if (itemE < 1.0) continue;
 
         for (const outKey of keys) {
           if (outKey === inKey) continue;
@@ -311,78 +286,70 @@
           if (sellHi < sellLo) sellHi = sellLo * 1.02;
 
           const effHourly = Math.min(inBand.hourly_rate_x, outBand.hourly_rate_x);
-          let payQty = choosePayQty(avail, buyHi, effHourly, inE);
-          if (payQty < 1) continue;
-          const recvMin = Math.floor(payQty / buyHi);
-          if (recvMin < 1) continue;
-          let recvMax = Math.max(recvMin, Math.floor(payQty / buyLo));
-          const actualPayHi = Math.ceil(recvMin * buyHi);
-          if (actualPayHi < payQty && actualPayHi >= 1) {
-            payQty = actualPayHi;
-            recvMax = Math.max(recvMin, Math.floor(payQty / buyLo));
+          for (const [recvMin, maxQty] of lotSizes(avail, buyHi, effHourly)) {
+            const payQty = Math.ceil(recvMin * buyHi);
+            const recvMax = Math.max(recvMin, Math.floor(payQty / buyLo));
+            const sellRecvMin = Math.floor(recvMin * sellLo);
+            const sellRecvMax = Math.floor(recvMax * sellHi);
+            if (sellRecvMin < 1) continue;
+
+            const costE = payQty * inE;
+            const profitMin = sellRecvMin * outE - costE;
+            const profitMax = sellRecvMax * outE - costE;
+            const midProfit = 0.5 * (profitMin + profitMax);
+            if (!(profitMin >= MIN_PROFIT_E)) continue;
+
+            const g1 = computeGoldMetrics(snap, itemId, recvMin, recvMax, costE, itemE);
+            const g2 = computeGoldMetrics(snap, outId, sellRecvMin, sellRecvMax, sellRecvMax * outE, outE);
+            const goldMin = g1.gold_min + g2.gold_min;
+            const goldMax = g1.gold_max + g2.gold_max;
+            const goldWeight = Math.round((0.55 * g1.gold_weight + 0.45 * g2.gold_weight) * 10) / 10;
+            const goldLevel = goldWeight <= 36 ? "省金" : goldWeight <= 64 ? "适中" : "费金";
+            const estWaitMin = Math.round(clip(15, 200, 60 * (recvMax / Math.max(0.2, 0.12 * effHourly)) * 1.5));
+            const minAct = Math.min(inBand.active_ratio, outBand.active_ratio);
+            const fillProb = clip(0.35, 0.92, minAct * 0.9);
+            const score =
+              (45 * Math.log1p(Math.max(0, midProfit))) / Math.log1p(120) +
+              22 * fillProb +
+              10 * Math.exp(-estWaitMin / 90);
+            const meta = itemMeta(snap, itemId);
+            const inSym = CORE_LABELS[inKey];
+            const outSym = CORE_LABELS[outKey];
+            candidates.push({
+              id: `cross:${inKey}:${outKey}:${itemId}`,
+              strategy: "cross_route",
+              strategy_label: `跨币套利 ${inSym}→${outSym}`,
+              item_id: itemId,
+              item_name_sc: meta.name_sc,
+              item_name_en: meta.name_en,
+              category_sc: meta.category_sc,
+              pay_currency_id: inId,
+              pay_currency_key: inKey,
+              pay_symbol: inSym,
+              pay_qty: payQty,
+              recv_currency_id: itemId,
+              recv_name_sc: meta.name_sc,
+              recv_qty_min: recvMin,
+              recv_qty_max: recvMax,
+              buy_price_lo: Number(buyLo.toFixed(4)),
+              buy_price_hi: buyHi, max_qty: maxQty,
+              target_sell_currency_id: outId,
+              target_sell_symbol: outSym,
+              target_sell_price_lo: Number(sellLo.toFixed(4)),
+              target_sell_price_hi: Number(sellHi.toFixed(4)),
+              sell_recv_min: sellRecvMin,
+              sell_recv_max: sellRecvMax,
+              entry_cost_e: Number(costE.toFixed(1)),
+              est_profit_e_min: Number(profitMin.toFixed(1)),
+              est_profit_e_max: Number(profitMax.toFixed(1)),
+              gold_min: goldMin,
+              gold_max: goldMax,
+              gold_weight: goldWeight,
+              gold_level: goldLevel,
+              est_wait_minutes: estWaitMin,
+              score: Number(score.toFixed(2)),
+            });
           }
-          const sellRecvMin = Math.floor(recvMin * sellLo);
-          const sellRecvMax = Math.floor(recvMax * sellHi);
-          if (sellRecvMin < 1) continue;
-
-          const costE = payQty * inE;
-          const profitMin = sellRecvMin * outE - costE;
-          const profitMax = sellRecvMax * outE - costE;
-          const midProfit = 0.5 * (profitMin + profitMax);
-          if (!(profitMin >= MIN_PROFIT_E)) continue;
-
-          const g1 = computeGoldMetrics(snap, itemId, recvMin, recvMax, costE, itemE);
-          const g2 = computeGoldMetrics(snap, outId, sellRecvMin, sellRecvMax, sellRecvMax * outE, outE);
-          const goldMin = g1.gold_min + g2.gold_min;
-          const goldMax = g1.gold_max + g2.gold_max;
-          if (goldMax > SINGLE_ORDER_GOLD_SOFT_CAP && recvMin > 1) continue;
-          const goldWeight = Math.round((0.55 * g1.gold_weight + 0.45 * g2.gold_weight) * 10) / 10;
-          const goldLevel = goldWeight <= 36 ? "省金" : goldWeight <= 64 ? "适中" : "费金";
-          const estWaitMin = Math.round(clip(15, 200, 60 * (recvMax / Math.max(0.2, 0.12 * effHourly)) * 1.5));
-          const minAct = Math.min(inBand.active_ratio, outBand.active_ratio);
-          const fillProb = clip(0.35, 0.92, minAct * 0.9);
-          const score =
-            (45 * Math.log1p(Math.max(0, midProfit))) / Math.log1p(120) +
-            22 * fillProb +
-            23 * (1 - goldWeight / 100) +
-            10 * Math.exp(-estWaitMin / 90);
-          const meta = itemMeta(snap, itemId);
-          const inSym = CORE_LABELS[inKey];
-          const outSym = CORE_LABELS[outKey];
-          candidates.push({
-            id: `cross:${inKey}:${outKey}:${itemId}`,
-            strategy: "cross_route",
-            strategy_label: `跨币套利 ${inSym}→${outSym}`,
-            item_id: itemId,
-            item_name_sc: meta.name_sc,
-            item_name_en: meta.name_en,
-            category_sc: meta.category_sc,
-            pay_currency_id: inId,
-            pay_currency_key: inKey,
-            pay_symbol: inSym,
-            pay_qty: payQty,
-            recv_currency_id: itemId,
-            recv_name_sc: meta.name_sc,
-            recv_qty_min: recvMin,
-            recv_qty_max: recvMax,
-            buy_price_lo: Number(buyLo.toFixed(4)),
-            buy_price_hi: Number(buyHi.toFixed(4)),
-            target_sell_currency_id: outId,
-            target_sell_symbol: outSym,
-            target_sell_price_lo: Number(sellLo.toFixed(4)),
-            target_sell_price_hi: Number(sellHi.toFixed(4)),
-            sell_recv_min: sellRecvMin,
-            sell_recv_max: sellRecvMax,
-            entry_cost_e: Number(costE.toFixed(1)),
-            est_profit_e_min: Number(profitMin.toFixed(1)),
-            est_profit_e_max: Number(profitMax.toFixed(1)),
-            gold_min: goldMin,
-            gold_max: goldMax,
-            gold_weight: goldWeight,
-            gold_level: goldLevel,
-            est_wait_minutes: estWaitMin,
-            score: Number(score.toFixed(2)),
-          });
         }
       }
     }
@@ -395,7 +362,6 @@
       const baseId = sig.base_id;
       const baseSym = CORE_LABELS[baseKey];
       const baseE = rateByKey(snap, baseKey);
-      if (sig.p_now * baseE < 1.0) continue;
 
       const buyLo = sig.p_now * 0.97;
       const buyHi = sig.p_now * 1.01;
@@ -404,92 +370,70 @@
       const sellLo = direct.sell_lo;
       const sellHi = Math.max(sellLo, sig.med_24 * 0.99);
 
-      let payQty = choosePayQty(avail, buyHi, sig.hourly_rate_x, baseE);
-      if (payQty < 1) continue;
-      const recvMin = Math.floor(payQty / buyHi);
-      if (recvMin < 1) continue;
-      let recvMax = Math.max(recvMin, Math.floor(payQty / buyLo));
-      const actualPayHi = Math.ceil(recvMin * buyHi);
-      if (actualPayHi < payQty && actualPayHi >= 1) {
-        payQty = actualPayHi;
-        recvMax = Math.max(recvMin, Math.floor(payQty / buyLo));
-      }
-      const sellRecvMin = Math.floor(recvMin * sellLo);
-      const sellRecvMax = Math.floor(recvMax * sellHi);
-      const costE = payQty * baseE;
-      const profitMin = (sellRecvMin - payQty) * baseE;
-      const profitMax = (sellRecvMax - payQty) * baseE;
-      const midProfit = 0.5 * (profitMin + profitMax);
-      if (!(profitMin >= MIN_PROFIT_E)) continue;
+      for (const [recvMin, maxQty] of lotSizes(avail, buyHi, Math.min(sig.hourly_rate_x, direct.hourly_rate_x))) {
+        const payQty = Math.ceil(recvMin * buyHi);
+        const recvMax = Math.max(recvMin, Math.floor(payQty / buyLo));
+        const sellRecvMin = Math.floor(recvMin * sellLo);
+        const sellRecvMax = Math.floor(recvMax * sellHi);
+        const costE = payQty * baseE;
+        const profitMin = (sellRecvMin - payQty) * baseE;
+        const profitMax = (sellRecvMax - payQty) * baseE;
+        const midProfit = 0.5 * (profitMin + profitMax);
+        if (!(profitMin >= MIN_PROFIT_E)) continue;
 
-      const g1 = computeGoldMetrics(snap, sig.item_id, recvMin, recvMax, costE, sig.p_now * baseE);
-      const g2 = computeGoldMetrics(snap, baseId, Math.max(1, sellRecvMin), Math.max(1, sellRecvMax), Math.max(1, sellRecvMax * baseE), baseE);
-      if (g1.gold_max + g2.gold_max > SINGLE_ORDER_GOLD_SOFT_CAP && recvMin > 1) continue;
-      const goldWeight = Math.round((0.55 * g1.gold_weight + 0.45 * g2.gold_weight) * 10) / 10;
-      const goldLevel = goldWeight <= 36 ? "省金" : goldWeight <= 64 ? "适中" : "费金";
-      const score =
-        (42 * Math.log1p(Math.max(0, midProfit))) / Math.log1p(120) +
-        22 * sig.active_ratio +
-        20 * (1 - goldWeight / 100) +
-        6;
-      const meta = itemMeta(snap, sig.item_id);
-      candidates.push({
-        id: `dip:${baseKey}:${sig.item_id}`,
-        strategy: "dip_hold",
-        strategy_label: "超跌低吸",
-        item_id: sig.item_id,
-        item_name_sc: meta.name_sc,
-        item_name_en: meta.name_en,
-        category_sc: meta.category_sc,
-        pay_currency_id: baseId,
-        pay_currency_key: baseKey,
-        pay_symbol: baseSym,
-        pay_qty: payQty,
-        recv_currency_id: sig.item_id,
-        recv_name_sc: meta.name_sc,
-        recv_qty_min: recvMin,
-        recv_qty_max: recvMax,
-        buy_price_lo: Number(buyLo.toFixed(4)),
-        buy_price_hi: Number(buyHi.toFixed(4)),
-        target_sell_currency_id: baseId,
-        target_sell_symbol: baseSym,
-        target_sell_price_lo: Number(sellLo.toFixed(4)),
-        target_sell_price_hi: Number(sellHi.toFixed(4)),
-        sell_recv_min: sellRecvMin,
-        sell_recv_max: sellRecvMax,
-        entry_cost_e: Number(costE.toFixed(1)),
-        est_profit_e_min: Number(profitMin.toFixed(1)),
-        est_profit_e_max: Number(profitMax.toFixed(1)),
-        gold_min: g1.gold_min + g2.gold_min,
-        gold_max: g1.gold_max + g2.gold_max,
-        gold_weight: goldWeight,
-        gold_level: goldLevel,
-        est_wait_minutes: 120,
-        score: Number(score.toFixed(2)),
-      });
-    }
-
-    candidates.sort((a, b) => b.est_profit_e_min - a.est_profit_e_min || b.score - a.score || a.gold_weight - b.gold_weight || a.est_wait_minutes - b.est_wait_minutes);
-    const picked = [];
-    const seen = new Set();
-    const orderedKeys = [...CORE_KEYS].sort((a, b) => (activeByKey[a] - activeByKey[b]) || (CORE_KEYS.indexOf(a) - CORE_KEYS.indexOf(b)));
-
-    for (const key of orderedKeys) {
-      if (picked.length >= limit) break;
-      if (Math.floor(availWallet[key] || 0) < 1) continue;
-      const match = candidates.find((c) => c.pay_currency_key === key && !seen.has(c.item_id));
-      if (match) {
-        seen.add(match.item_id);
-        picked.push(match);
+        const g1 = computeGoldMetrics(snap, sig.item_id, recvMin, recvMax, costE, sig.p_now * baseE);
+        const g2 = computeGoldMetrics(snap, baseId, Math.max(1, sellRecvMin), Math.max(1, sellRecvMax), Math.max(1, sellRecvMax * baseE), baseE);
+        const goldWeight = Math.round((0.55 * g1.gold_weight + 0.45 * g2.gold_weight) * 10) / 10;
+        const goldLevel = goldWeight <= 36 ? "省金" : goldWeight <= 64 ? "适中" : "费金";
+        const score =
+          (42 * Math.log1p(Math.max(0, midProfit))) / Math.log1p(120) +
+          22 * sig.active_ratio +
+          6;
+        const meta = itemMeta(snap, sig.item_id);
+        candidates.push({
+          id: `dip:${baseKey}:${sig.item_id}`,
+          strategy: "dip_hold",
+          strategy_label: "超跌低吸",
+          item_id: sig.item_id,
+          item_name_sc: meta.name_sc,
+          item_name_en: meta.name_en,
+          category_sc: meta.category_sc,
+          pay_currency_id: baseId,
+          pay_currency_key: baseKey,
+          pay_symbol: baseSym,
+          pay_qty: payQty,
+          recv_currency_id: sig.item_id,
+          recv_name_sc: meta.name_sc,
+          recv_qty_min: recvMin,
+          recv_qty_max: recvMax,
+          buy_price_lo: Number(buyLo.toFixed(4)),
+          buy_price_hi: buyHi, max_qty: maxQty,
+          target_sell_currency_id: baseId,
+          target_sell_symbol: baseSym,
+          target_sell_price_lo: Number(sellLo.toFixed(4)),
+          target_sell_price_hi: Number(sellHi.toFixed(4)),
+          sell_recv_min: sellRecvMin,
+          sell_recv_max: sellRecvMax,
+          entry_cost_e: Number(costE.toFixed(1)),
+          est_profit_e_min: Number(profitMin.toFixed(1)),
+          est_profit_e_max: Number(profitMax.toFixed(1)),
+          gold_min: g1.gold_min + g2.gold_min,
+          gold_max: g1.gold_max + g2.gold_max,
+          gold_weight: goldWeight,
+          gold_level: goldLevel,
+          est_wait_minutes: 120,
+          score: Number(score.toFixed(2)),
+        });
       }
     }
-    for (const c of candidates) {
-      if (picked.length >= limit) break;
-      if (seen.has(c.item_id)) continue;
-      seen.add(c.item_id);
-      picked.push(c);
+
+    candidates.sort((a,b) => b.est_profit_e_min - a.est_profit_e_min || a.est_wait_minutes - b.est_wait_minutes);
+    const grouped = new Map();
+    for (const row of candidates) {
+      const key = row.pay_currency_key + ":" + row.item_id;
+      if (!grouped.has(key)) grouped.set(key, row);
     }
-    picked.sort((a, b) => b.est_profit_e_min - a.est_profit_e_min || b.score - a.score || a.gold_weight - b.gold_weight || a.est_wait_minutes - b.est_wait_minutes);
+    const picked = [...grouped.values()].slice(0, maxItems);
     return [picked, picked.length ? "none" : "no_opportunity"];
   }
 
@@ -719,8 +663,7 @@
           { divine: active.avail_d, chaos: active.avail_c, exalted: active.avail_e },
           activeOrders,
           closedOrders,
-          tsNow,
-          5
+          tsNow
         );
         summary = summarizeRound(snap, active, diagnosed);
       }
@@ -781,6 +724,8 @@
         const lg = ensureLeague(db, snap.league);
         const active = lg.active_round;
         if (!active) throw new Error("请先输入仓位开启本轮交易。");
+        const open = lg.orders.filter(o => o.round_id === active.id && ["placed", "holding"].includes(o.status));
+        if (open.length >= MAX_ACTIVE_ORDERS) throw new Error("在途订单已满 10 笔");
         const payQty = safeInt(body.pay_qty);
         const recvMin = safeInt(body.recv_qty_min);
         const recvMax = Math.max(recvMin, safeInt(body.recv_qty_max, recvMin));
@@ -1027,7 +972,7 @@
     };
   }
 
-  const api = { sellQuotes, createStore, evaluateRecommendations, diagnoseOrders, summarizeRound, computeGoldMetrics };
+  const api = { MAX_ACTIVE_ORDERS, sellQuotes, createStore, evaluateRecommendations, diagnoseOrders, summarizeRound, computeGoldMetrics };
   root.POE2Engine = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

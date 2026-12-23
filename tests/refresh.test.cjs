@@ -94,3 +94,27 @@ test("all currency icons use client artwork, with at most one official fallback"
     assert.ok(target.removed);
   }
 });
+
+test("ten active trades limit registration only; expensive bulk lots stay visible",()=>{
+  const engine=require("../src/poe2_quant/static/engine.js");
+  const market={league:"test",core_ids:{divine:"d",exalted:"e",chaos:"c"},
+    rates_e:{divine:300,chaos:15,exalted:1},items:{},bands_12:{}};
+  for(let i=0;i<24;i++) {
+    market.items["item"+i]={name_sc:"item"+i,fee_known:true,gold_fee:1000};
+    market.bands_12["item"+i+"|exalted"]={buy_hi:.5,buy_lo:.45,sell_lo:.65,sell_hi:.7,
+      hourly_rate_x:1e6,active_ratio:1,bid_support_ratio:1,p_ref:.55,trend_pct:0};
+  }
+  const mem=new Map();
+  const store=engine.createStore({getItem:k=>mem.get(k),setItem:(k,v)=>mem.set(k,v)});
+  let state=store.startRound(market,{d:0,c:0,e:1000000},100);
+  assert.equal(state.recommendations.length,24);
+  for(let i=0;i<10;i++){
+    const r=state.recommendations[0];
+    assert.ok(r.pay_qty<=state.active_round.avail_e*.4);
+    if(!i) assert.ok(r.gold_max>120000 && r.entry_cost_e>6000);
+    state=store.placeOrder(market,r,101+i);
+  }
+  assert.equal(state.active_orders.length,10);
+  assert.equal(state.recommendations.length,14);
+  assert.throws(()=>store.placeOrder(market,state.recommendations[0],120),/10 笔/);
+});
